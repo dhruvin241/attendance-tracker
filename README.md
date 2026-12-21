@@ -10,6 +10,8 @@ Your attendance is saved only on your phone.
 
 Built with Expo (React Native), SDK 58. Android first.
 
+![Home, Today, Calendar and Reports screens](docs/banner.png)
+
 ## What it does
 
 - Subject-wise and overall attendance %, counted in hours (a 1-hour lecture is 1,
@@ -25,6 +27,20 @@ Built with Expo (React Native), SDK 58. Android first.
 - A daily reminder to mark your lectures
 - **Fill the timetable from a photo**: take a picture of the printed timetable
   and AI reads it. You check every day before saving.
+
+## Timetable from a photo
+
+Instead of typing 28 lectures one by one, take a photo of the printed timetable.
+This sample photo:
+
+<img src="docs/sample-timetable.jpg" alt="Sample printed timetable" width="600">
+
+became this timetable in one step. Breaks and lunch were skipped, labs came in
+as 2 hours, and "1:15" was read as 13:15:
+
+![Choosing a photo, the result, and the filled timetable](docs/photo-feature.png)
+
+The screenshots use sample data.
 
 ## Run it on your phone
 
