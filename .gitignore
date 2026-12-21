@@ -45,3 +45,7 @@ yarn-error.*
 
 # local test photos
 test-photos/
+
+# signing keys never go in the repo
+*.keystore
+keystore-base64.txt

@@ -70,14 +70,18 @@ Setup steps are in [`server/timetable-reader/SETUP.md`](server/timetable-reader/
 The app finds the server through `extra.timetableReader.url` in `app.json`. If
 that is empty, the photo button simply doesn't show.
 
-## Making the APK
+## Download the app
 
-Free, with Expo's build service:
-```
-npx eas-cli@latest login
-npx eas-cli@latest build --platform android --profile production
-```
-It gives you a download link for the `.apk` when it finishes.
+Get the latest `Attendance-x.y.z.apk` from the **Releases** page and open it on
+your Android phone. Android will ask you to allow installing from Chrome, Files
+or WhatsApp. That's normal for apps that aren't from the Play Store.
+
+## Building the APK
+
+The APK is built on GitHub's servers with the normal Android build (Gradle),
+signed with my own key, and attached to a Release automatically:
+**Actions → Build Android APK → Run workflow**. The one-time key setup is in
+[`docs/SIGNING.md`](docs/SIGNING.md).
 
 ## Where things are
 
