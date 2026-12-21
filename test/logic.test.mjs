@@ -1,0 +1,275 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as D from '../src/lib/dates.js';
+import * as A from '../src/lib/attendance.js';
+
+// ---------- helpers to build a sample state ----------
+function baseState() {
+  return {
+    settings: { semStart: '2026-12-01', semEnd: null, minPercent: 75, reminderTime: '18:00', remindersOn: false, setupDone: true },
+    subjects: [
+      { id: 'java', name: 'Advanced Java' },
+      { id: 'cloud', name: 'Cloud Computing' },
+      { id: 'unix', name: 'UNIX & Shell' },
+      { id: 'asp', name: 'ASP.NET' },
+    ],
+    versions: [{ id: 'v1', kind: 'permanent', from: '2026-12-01', to: null, createdAt: 1 }],
+    slots: [
+      // Monday
+      { id: 'm1', versionId: 'v1', weekday: 1, start: '10:00', end: '11:00', subjectId: 'java', hours: 1 },
+      { id: 'm2', versionId: 'v1', weekday: 1, start: '11:00', end: '12:00', subjectId: 'cloud', hours: 1 },
+      { id: 'm3', versionId: 'v1', weekday: 1, start: '12:30', end: '14:30', subjectId: 'asp', hours: 2 },
+      // Tuesday
+      { id: 't1', versionId: 'v1', weekday: 2, start: '10:00', end: '11:00', subjectId: 'unix', hours: 1 },
+    ],
+    days: [],
+    dayLectures: [],
+    marks: [],
+  };
+}
+// 2026-12-21 is a Monday. "now" is late evening so all Monday lectures are over.
+const MON = '2026-12-21';
+const NOW = new Date(2026, 11, 21, 20, 0);
+
+// ---------- dates ----------
+test('valid and invalid dates', () => {
+  assert.equal(D.isValidDate('2026-12-21'), true);
+  assert.equal(D.isValidDate('2026-02-30'), false);
+  assert.equal(D.isValidDate('2026-2-3'), false);
+  assert.equal(D.isValidDate('1999-01-01'), false);
+  assert.equal(D.isValidDate(null), false);
+  assert.equal(D.isValidDate('2026-12-21T00:00'), false);
+});
+
+test('weekday, day maths and month ends', () => {
+  assert.equal(D.weekdayOf('2026-12-21'), 1); // Monday
+  assert.equal(D.weekdayOf('2026-12-26'), 6); // Saturday
+  assert.equal(D.weekdayOf('2026-12-27'), 7); // Sunday
+  assert.equal(D.addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(D.daysBetween('2026-12-21', '2026-12-28'), 7);
+  assert.equal(D.lastOfMonth('2028-02-10'), '2028-02-29');
+  assert.equal(D.addMonths('2026-12-15', 1), '2027-01-01');
+});
+
+test('lecture hours from times', () => {
+  assert.equal(D.hoursBetween('10:00', '11:00'), 1);
+  assert.equal(D.hoursBetween('12:30', '14:30'), 2);
+  assert.equal(D.hoursBetween('10:00', '10:45'), 1);
+  assert.equal(D.hoursBetween('10:00', '10:20'), 0.5);
+  assert.equal(D.hoursBetween('11:00', '10:00'), 0);
+  assert.equal(D.isValidTime('24:00'), false);
+  assert.equal(D.isValidTime('09:05'), true);
+});
+
+// ---------- 75% helper ----------
+test('helper matches the formulas from the plan', () => {
+  assert.deepEqual(A.helper(30, 42, 75), { kind: 'need', n: 6 }); // 3t - 4a
+  assert.deepEqual(A.helper(40, 48, 75), { kind: 'skip', n: 5 });
+  assert.deepEqual(A.helper(36, 48, 75), { kind: 'skip', n: 0 }); // exactly 75%
+  assert.deepEqual(A.helper(0, 0, 75), { kind: 'none' });
+  assert.deepEqual(A.helper(0, 4, 75), { kind: 'need', n: 12 });
+  // check: after attending "need" more, we reach the minimum, and one fewer does not
+  for (const [a, t, p] of [[20, 28, 75], [7, 10, 80], [3, 9, 70]]) {
+    const h = A.helper(a, t, p);
+    assert.equal(h.kind, 'need');
+    assert.ok((a + h.n) * 100 >= p * (t + h.n));
+    assert.ok((a + h.n - 1) * 100 < p * (t + h.n - 1));
+  }
+  // check: after skipping "skip", still at/above; one more drops below
+  for (const [a, t, p] of [[25, 32, 75], [40, 48, 75], [9, 10, 60]]) {
+    const h = A.helper(a, t, p);
+    assert.equal(h.kind, 'skip');
+    assert.ok(a * 100 >= p * (t + h.n));
+    assert.ok(a * 100 < p * (t + h.n + 1));
+  }
+  assert.equal(A.helperText({ kind: 'skip', n: 0 }), "Can't skip any");
+  assert.equal(A.helperText({ kind: 'need', n: 2.5 }), 'Attend next 2.5');
+});
+
+// ---------- which lectures happen ----------
+test('normal weekday, weekend, before sem start', () => {
+  const s = baseState();
+  assert.equal(A.lecturesForDate(s, MON).length, 3);
+  assert.deepEqual(A.lecturesForDate(s, '2026-12-22').map((l) => l.subjectId), ['unix']);
+  assert.equal(A.lecturesForDate(s, '2026-12-26').length, 0); // Saturday off
+  assert.equal(A.lecturesForDate(s, '2026-12-27').length, 0); // Sunday off
+  assert.equal(A.lecturesForDate(s, '2026-11-30').length, 0); // before sem
+});
+
+test('sem end date cuts lectures', () => {
+  const s = baseState();
+  s.settings.semEnd = '2026-12-20';
+  assert.equal(A.lecturesForDate(s, MON).length, 0);
+});
+
+test('holiday removes a weekday; working Saturday follows a weekday', () => {
+  const s = baseState();
+  s.days.push({ date: MON, type: 'holiday', followWeekday: null });
+  assert.equal(A.lecturesForDate(s, MON).length, 0);
+  s.days.push({ date: '2026-12-26', type: 'follow', followWeekday: 1 });
+  const sat = A.lecturesForDate(s, '2026-12-26');
+  assert.deepEqual(sat.map((l) => l.subjectId), ['java', 'cloud', 'asp']);
+  assert.equal(A.dayInfo(s, '2026-12-26').type, 'working');
+});
+
+test('custom day uses its own lectures, sorted by time', () => {
+  const s = baseState();
+  s.days.push({ date: '2026-12-26', type: 'custom', followWeekday: null });
+  s.dayLectures.push({ id: 'x2', date: '2026-12-26', start: '12:00', end: '13:00', subjectId: 'unix', hours: 1 });
+  s.dayLectures.push({ id: 'x1', date: '2026-12-26', start: '09:00', end: '10:00', subjectId: 'java', hours: 1 });
+  assert.deepEqual(A.lecturesForDate(s, '2026-12-26').map((l) => l.key), ['c:x1', 'c:x2']);
+});
+
+test('timetable versions: new permanent version applies from its date, old days unchanged', () => {
+  const s = baseState();
+  s.versions.push({ id: 'v2', kind: 'permanent', from: '2026-12-21', to: null, createdAt: 2 });
+  s.slots.push({ id: 'n1', versionId: 'v2', weekday: 1, start: '09:00', end: '10:00', subjectId: 'unix', hours: 1 });
+  assert.deepEqual(A.lecturesForDate(s, '2026-12-14').map((l) => l.subjectId), ['java', 'cloud', 'asp']);
+  assert.deepEqual(A.lecturesForDate(s, MON).map((l) => l.subjectId), ['unix']);
+});
+
+test('temporary version wins only inside its dates', () => {
+  const s = baseState();
+  s.versions.push({ id: 'tmp', kind: 'temporary', from: '2026-12-21', to: '2026-12-22', createdAt: 5 });
+  s.slots.push({ id: 'e1', versionId: 'tmp', weekday: 1, start: '10:00', end: '13:00', subjectId: 'asp', hours: 3 });
+  assert.deepEqual(A.lecturesForDate(s, MON).map((l) => l.subjectId), ['asp']);
+  assert.equal(A.lecturesForDate(s, '2026-12-22').length, 0); // temp has no Tuesday lectures
+  assert.equal(A.lecturesForDate(s, '2026-12-28').length, 3); // back to normal
+});
+
+// ---------- states and stats ----------
+test('upcoming lectures are not counted, finished unmarked are pending', () => {
+  const s = baseState();
+  const noon = new Date(2026, 11, 21, 12, 15);
+  const st = A.computeStats(s, MON, MON, noon);
+  // 10-11 java and 11-12 cloud are over and unmarked; 12:30 lab is upcoming
+  assert.equal(st.total, 0);
+  assert.equal(st.pending.length, 2);
+});
+
+test('present / absent counting in hours', () => {
+  const s = baseState();
+  s.marks.push({ date: MON, key: 's:m1', status: 'present', taughtAs: null });
+  s.marks.push({ date: MON, key: 's:m2', status: 'absent', taughtAs: null });
+  s.marks.push({ date: MON, key: 's:m3', status: 'present', taughtAs: null });
+  const st = A.computeStats(s, MON, MON, NOW);
+  assert.equal(st.attended, 3);
+  assert.equal(st.total, 4);
+  assert.equal(st.absent, 1);
+  assert.deepEqual(st.bySubject.asp, { attended: 2, total: 2 });
+  assert.deepEqual(st.bySubject.cloud, { attended: 0, total: 1 });
+});
+
+test('taught-as moves the hour to the taught subject, and undo moves it back', () => {
+  const s = baseState();
+  s.marks.push({ date: MON, key: 's:m2', status: 'present', taughtAs: 'unix' });
+  let st = A.computeStats(s, MON, MON, NOW);
+  assert.deepEqual(st.bySubject.unix, { attended: 1, total: 1 });
+  assert.equal(st.bySubject.cloud, undefined);
+  s.marks[0].taughtAs = null;
+  st = A.computeStats(s, MON, MON, NOW);
+  assert.deepEqual(st.bySubject.cloud, { attended: 1, total: 1 });
+  assert.equal(st.bySubject.unix, undefined);
+});
+
+test('auto-absent after 7 days, and marking later fixes it', () => {
+  const s = baseState();
+  const later = new Date(2026, 11, 28, 9, 0); // 7 days after MON
+  let st = A.computeStats(s, MON, MON, later);
+  assert.equal(st.auto, 4);
+  assert.equal(st.total, 4);
+  assert.equal(st.attended, 0);
+  s.marks.push({ date: MON, key: 's:m1', status: 'present', taughtAs: null });
+  st = A.computeStats(s, MON, MON, later);
+  assert.equal(st.attended, 1);
+  assert.equal(st.auto, 3);
+  // 6 days later it is still pending, not absent
+  const sixDays = new Date(2026, 11, 27, 9, 0);
+  st = A.computeStats(baseState(), MON, MON, sixDays);
+  assert.equal(st.total, 0);
+  assert.equal(st.pending.length, 3);
+});
+
+test('holiday is not counted at all', () => {
+  const s = baseState();
+  s.days.push({ date: MON, type: 'holiday', followWeekday: null });
+  const st = A.computeStats(s, MON, MON, new Date(2027, 0, 30));
+  assert.equal(st.total, 0);
+});
+
+test('range never goes into the future or before sem start', () => {
+  const s = baseState();
+  const st = A.computeStats(s, '2020-01-01', '2030-01-01', NOW);
+  // only Mondays/Tuesdays from 1 Dec up to 21 Dec are counted or pending
+  assert.ok(st.total + st.pending.length > 0);
+  const st2 = A.computeStats(s, '2027-01-01', '2027-01-31', NOW);
+  assert.equal(st2.total, 0);
+});
+
+test('removing a working Saturday removes its lectures', () => {
+  const s = baseState();
+  s.days.push({ date: '2026-12-26', type: 'follow', followWeekday: 1 });
+  assert.equal(A.lecturesForDate(s, '2026-12-26').length, 3);
+  s.days = [];
+  assert.equal(A.lecturesForDate(s, '2026-12-26').length, 0);
+});
+
+test('day status for the calendar', () => {
+  const s = baseState();
+  assert.equal(A.dayStatus(s, '2026-12-26', NOW).kind, 'off');
+  assert.equal(A.dayStatus(s, '2026-12-28', NOW).kind, 'future');
+  assert.equal(A.dayStatus(s, MON, NOW).kind, 'pending');
+  for (const k of ['s:m1', 's:m2', 's:m3']) s.marks.push({ date: MON, key: k, status: 'present', taughtAs: null });
+  assert.equal(A.dayStatus(s, MON, NOW).kind, 'all');
+  s.marks[1].status = 'absent';
+  assert.equal(A.dayStatus(s, MON, NOW).kind, 'some');
+  s.days.push({ date: '2026-12-22', type: 'holiday', followWeekday: null });
+  assert.equal(A.dayStatus(s, '2026-12-22', NOW).kind, 'holiday');
+});
+
+test('pending days list', () => {
+  const s = baseState();
+  const p = A.pendingDays(s, NOW);
+  assert.deepEqual(p.map((x) => x.date), ['2026-12-15', '2026-12-21']);
+  assert.equal(p[1].autoOn, '2026-12-28');
+});
+
+
+// ---------- timetable photo ----------
+import * as P from '../src/lib/timetablePhoto.js';
+
+test('photo answer is cleaned again in the app', () => {
+  const r = P.cleanResult({ lectures: [
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java' },
+    { day: 'Tuesday', start: '1:30', end: '3:30', subject: 'DBMS  Lab' },
+    { day: 7, start: '09:00', end: '10:00', subject: 'Sunday?' },
+    { day: 'Wed', start: '10:00', end: '10:00', subject: 'Zero length' },
+    { day: 'Wed', start: '03:00', end: '04:00', subject: 'Night' },
+    { day: 'Thu', start: '10:00', end: '11:00', subject: 'Recess' },
+    { day: 'Fri', start: '10:00', end: '11:00', subject: ['x'] },
+    null,
+  ] });
+  assert.deepEqual(r.lectures, [
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java' },
+    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab' },
+    { day: 3, start: '15:00', end: '16:00', subject: 'Night' },
+  ]);
+  assert.deepEqual(P.cleanResult('nonsense'), { isTimetable: false, lectures: [] });
+  assert.deepEqual(P.cleanResult({ lectures: 'x' }), { isTimetable: false, lectures: [] });
+});
+
+test('photo lectures match existing subjects and create new ones once', () => {
+  const plan = P.planDraft(
+    [
+      { day: 1, start: '09:00', end: '10:00', subject: 'advanced java' },
+      { day: 1, start: '10:00', end: '12:00', subject: 'DBMS Lab' },
+      { day: 2, start: '09:00', end: '10:00', subject: 'DBMS lab' },
+    ],
+    [{ id: 'j', name: 'Advanced Java' }],
+  );
+  assert.deepEqual(plan.newNames, ['DBMS Lab']);
+  assert.equal(plan.slots[0].subjectId, 'j');
+  assert.equal(plan.slots[1].newIndex, 0);
+  assert.equal(plan.slots[2].newIndex, 0);
+  assert.equal(plan.slots[1].hours, 2);
+});
