@@ -12,7 +12,9 @@ const TIMEOUT_MS = 60_000;
 
 function config() {
   const c = Constants.expoConfig?.extra?.timetableReader || {};
-  const url = typeof c.url === 'string' ? c.url.trim().replace(/\/+$/, '') : '';
+  // app.json works on Android; the EXPO_PUBLIC_ setting is built into every platform, including web.
+  const raw = (typeof c.url === 'string' && c.url) || process.env.EXPO_PUBLIC_TIMETABLE_READER_URL || '';
+  const url = raw.trim().replace(/\/+$/, '');
   return { url: /^https:\/\/[^\s/]+/.test(url) ? url : '', appKey: typeof c.appKey === 'string' ? c.appKey : '' };
 }
 

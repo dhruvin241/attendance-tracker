@@ -273,3 +273,15 @@ test('photo lectures match existing subjects and create new ones once', () => {
   assert.equal(plan.slots[2].newIndex, 0);
   assert.equal(plan.slots[1].hours, 2);
 });
+
+test('Saturday lectures in the timetable make every Saturday a college day', () => {
+  const st = baseState();
+  assert.equal(A.dayInfo(st, '2026-12-19').type, 'weekend');
+  assert.equal(A.lecturesForDate(st, '2026-12-19').length, 0);
+  st.slots.push({ id: 's1', versionId: 'v1', weekday: 6, start: '09:00', end: '10:00', subjectId: 'java', hours: 1 });
+  assert.equal(A.dayInfo(st, '2026-12-19').type, 'normal');
+  assert.equal(A.lecturesForDate(st, '2026-12-19').length, 1);
+  assert.equal(A.dayInfo(st, '2026-12-20').type, 'weekend'); // Sunday stays off
+  st.days.push({ date: '2026-12-19', type: 'holiday' });
+  assert.equal(A.lecturesForDate(st, '2026-12-19').length, 0);
+});

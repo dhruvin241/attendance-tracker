@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useStore } from '../../store';
 import { Button, C, F, Screen, Sheet, s } from '../../ui';
-import { computeStats, dayStatus, lecturesForDate, percent } from '../../lib/attendance';
+import { computeStats, dayStatus, isOffDay, lecturesForDate, percent } from '../../lib/attendance';
 import { MONTH_LONG, WEEKDAY_LONG, addDays, addMonths, firstOfMonth, lastOfMonth, niceDate, toDate, weekdayOf } from '../../lib/dates';
 import { DaySheet } from '../../components/DayView';
 
@@ -147,7 +147,7 @@ function DayActions({ date, onClose, onMore }) {
   const s0 = state.settings;
   const inSem = s0.semStart && date >= s0.semStart && (!s0.semEnd || date <= s0.semEnd);
   const lecs = lecturesForDate(state, date);
-  const weekend = weekdayOf(date) >= 6;
+  const weekend = isOffDay(state, date);
   const marked = state.marks.filter((m) => m.date === date).length;
 
   function confirmThen(go) {

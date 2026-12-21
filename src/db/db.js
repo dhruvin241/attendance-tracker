@@ -112,6 +112,13 @@ export async function setMark(db, m) {
   }
 }
 
+/** Saves several marks in one step, so they are all saved or none are. */
+export async function setMarks(db, list) {
+  await db.withTransactionAsync(async () => {
+    for (const m of list) await setMark(db, m);
+  });
+}
+
 /** Sets or clears a special day. Marks for lectures that no longer exist that day are removed. */
 export async function setDay(db, date, day, lectures, keepKeys) {
   await db.withTransactionAsync(async () => {

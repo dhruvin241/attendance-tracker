@@ -33,14 +33,23 @@ function slotsFor(state, versionId, weekday) {
 /** What kind of day is this, before looking at lectures? */
 export function dayInfo(state, date) {
   const special = state.days.find((d) => d.date === date);
-  const wd = weekdayOf(date);
   if (special) {
     if (special.type === 'holiday') return { type: 'holiday' };
-    if (special.type === 'follow') return { type: 'working', followWeekday: special.followWeekday, weekend: wd >= 6 };
-    if (special.type === 'custom') return { type: 'custom', weekend: wd >= 6 };
+    if (special.type === 'follow') return { type: 'working', followWeekday: special.followWeekday, weekend: isOffDay(state, date) };
+    if (special.type === 'custom') return { type: 'custom', weekend: isOffDay(state, date) };
   }
-  if (wd >= 6) return { type: 'weekend' };
+  // A Saturday is a college day only if the timetable has Saturday lectures.
+  if (isOffDay(state, date)) return { type: 'weekend' };
   return { type: 'normal' };
+}
+
+/** True for days the college is normally closed: Sundays, and Saturdays with no Saturday lectures. */
+export function isOffDay(state, date) {
+  const wd = weekdayOf(date);
+  if (wd === 7) return true;
+  if (wd !== 6) return false;
+  const v = activeVersion(state, date);
+  return !v || !state.slots.some((x) => x.versionId === v.id && x.weekday === 6);
 }
 
 /** The lectures that happen on a date, sorted by start time. */

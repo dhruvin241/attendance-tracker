@@ -104,14 +104,16 @@ export function StoreProvider({ children }) {
     },
 
     async markAllPresent(date, keys, current) {
-      let marks = current.marks;
-      for (const key of keys) {
-        const old = marks.find((m) => m.date === date && m.key === key);
-        const next = { date, key, status: 'present', taughtAs: old ? old.taughtAs : null };
-        await DB.setMark(db, next);
-        marks = putMark(marks, next);
-      }
-      update((s) => ({ ...s, marks }));
+      const list = keys.map((key) => {
+        const old = current.marks.find((m) => m.date === date && m.key === key);
+        return { date, key, status: 'present', taughtAs: old ? old.taughtAs : null };
+      });
+      await DB.setMarks(db, list);
+      update((s) => {
+        let marks = s.marks;
+        for (const m of list) marks = putMark(marks, m);
+        return { ...s, marks };
+      });
     },
 
     /**

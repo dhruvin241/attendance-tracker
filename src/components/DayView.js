@@ -8,7 +8,7 @@ import { router } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useStore } from '../store';
 import { Button, C, Chip, F, Screen, Sheet, s } from '../ui';
-import { dayInfo, lecturesForDate, lectureState, markIndex, pendingDays } from '../lib/attendance';
+import { dayInfo, isOffDay, lecturesForDate, lectureState, markIndex, pendingDays } from '../lib/attendance';
 import { WEEKDAY_LONG, WEEKDAY_SHORT, niceDate, nowTimeStr, weekdayOf } from '../lib/dates';
 import { LectureForm } from './LectureForm';
 
@@ -252,7 +252,7 @@ function TaughtAsSheet({ lec, current, onClose, onPick }) {
 export function DaySheet({ date, info, onClose }) {
   const store = useStore();
   const { state } = store;
-  const weekend = weekdayOf(date) >= 6;
+  const weekend = isOffDay(state, date);
   const currentMode = info.type === 'working' ? 'follow' : info.type === 'custom' ? 'custom' : info.type === 'holiday' ? 'holiday' : 'normal';
   const [mode, setMode] = useState(weekend && currentMode === 'normal' ? 'follow' : currentMode);
   const [follow, setFollow] = useState(info.followWeekday || 1);
