@@ -86,7 +86,7 @@ export default function Subjects() {
           <TextInput
             value={edit.faculty}
             onChangeText={(t) => setEdit({ ...edit, faculty: t })}
-            placeholder="Faculty name (optional)"
+            placeholder="Faculty full name (optional)"
             placeholderTextColor="#8C877D"
             maxLength={LIMITS.nameLength}
             accessibilityLabel="Faculty name"
