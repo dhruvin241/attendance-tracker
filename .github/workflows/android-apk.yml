@@ -2,7 +2,8 @@
 #
 # How to start a build:
 #   - Actions tab > "Build Android APK" > Run workflow (type a version like 1.0.0), or
-#   - push a tag:  git tag v1.0.0 && git push origin v1.0.0
+#   - push a tag:  git tag v1.0.0 && git push origin v1.0.0, or
+#   - push to the release branch:  git push origin main:release  (version comes from app.json)
 #
 # With these repository secrets (Settings > Secrets and variables > Actions) it makes a
 # proper release signed with my own key (see docs/SIGNING.md):
@@ -23,6 +24,7 @@ on:
         default: '1.0.0'
   push:
     tags: ['v*.*.*']
+    branches: [release]
 
 permissions:
   contents: write # needed to create the Release
@@ -32,13 +34,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      APP_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+      APP_VERSION: ${{ github.event.inputs.version || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
       VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Clean version name
-        run: echo "APP_VERSION=${APP_VERSION#v}" >> "$GITHUB_ENV"
+        run: |
+          V="${APP_VERSION#v}"
+          if [ -z "$V" ]; then V=$(node -p "require('./app.json').expo.version"); fi
+          echo "APP_VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Check for the signing key
         env:
