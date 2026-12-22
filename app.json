@@ -2,17 +2,12 @@
   "expo": {
     "name": "Attendance",
     "slug": "attendance-app",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "scheme": "attendanceapp",
     "backgroundColor": "#F4F2EC",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#F4F2EC"
-    },
     "ios": {
       "supportsTablet": false
     },
@@ -21,7 +16,7 @@
       "versionCode": 1,
       "allowBackup": false,
       "adaptiveIcon": {
-        "backgroundColor": "#F4F2EC",
+        "backgroundColor": "#1E6B47",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -66,6 +61,15 @@
           "photosPermission": false,
           "cameraPermission": "Allow Attendance to use the camera so you can photograph your timetable.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#F4F2EC"
         }
       ]
     ],
