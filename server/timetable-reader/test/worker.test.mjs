@@ -109,8 +109,8 @@ test('busy model falls back to the next one', async () => {
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 200);
   assert.equal((await r.json()).lectures.length, 1);
-  assert.match(calls[0], /gemini-3\.8-flash:/);
-  assert.match(calls[1], /gemini-3\.7-flash:/);
+  assert.match(calls[0], /gemini-3\.5-flash-lite:/);
+  assert.match(calls[1], /gemini-3\.6-flash:/);
 });
 
 test('bad key stops without trying other models', async () => {

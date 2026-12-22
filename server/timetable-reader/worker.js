@@ -11,16 +11,15 @@
 // Tried in order, best first. If one is busy, missing, not free, slow or gives an
 // empty answer, the next one is used.
 const MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
+  'gemini-3.5-flash-lite', // fast and read our test timetable perfectly
   'gemini-3.6-flash',
+  'gemini-3.8-flash',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
-  'gemini-3.5-flash-lite',
+  'gemini-3.7-flash',
   'gemini-3.1-flash-lite',
 ];
 const TRY_NEXT = [403, 404, 408, 429, 500, 502, 503, 504];
-const PER_MODEL_MS = 40_000;
+const PER_MODEL_MS = 30_000;
 const TOTAL_MS = 110_000; // the app waits 150 s
 const MAX_BODY_CHARS = 6_000_000; // about a 4.5 MB photo after base64
 const MIN_IMAGE_CHARS = 1_000;
