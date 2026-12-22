@@ -11,8 +11,10 @@
 //   APP_KEY         (Secret)  optional; if set, the same text goes in the app
 //   GEMINI_MODEL    (Text)    optional; tried first, before the list below
 
-// Best first. A busy, missing, slow or empty-answer model is skipped for the next.
-// The "lite" models are last: they are fast but misread dense tables.
+// Two groups run at the same time (see askGemini). Inside a group, a busy, missing,
+// slow or empty-answer model is skipped for the next one.
+// Full models read dense tables best, but on the free tier they are often busy or very slow.
+// Lite models nearly always answer, but misread more; the day checks and the app's rule checks catch that.
 const MODELS = [
   'gemini-3.8-flash',
   'gemini-3.7-flash',
@@ -22,8 +24,9 @@ const MODELS = [
   'gemini-3.1-flash-lite',
 ];
 const TRY_NEXT = [403, 404, 408, 429, 500, 502, 503, 504];
-const PER_MODEL_MS = 75_000;
-const TOTAL_MS = { read: 150_000, check: 110_000 }; // the app waits 170 s
+const PER_MODEL_MS = { full: 45_000, lite: 60_000 };
+const TOTAL_MS = { read: 140_000, check: 100_000 }; // the app waits 170 s
+const WAIT_FOR_FULL_MS = { read: 60_000, check: 45_000 }; // how long a lite answer waits for a full model's
 const MAX_BODY_CHARS = 8_000_000; // about a 6 MB file after base64
 const MIN_IMAGE_CHARS = 1_000;
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
@@ -123,7 +126,7 @@ export default {
       job = { prompt: checkPrompt(day, copy, sk, fk), clean: (parsed) => cleanDayCheck(parsed, day, fk, sk), ok: (r) => r.lectures.length > 0 || copy.length === 0, saysNo: () => false };
     }
     try {
-      const { result, model } = await askGemini(env, image, mime, job, TOTAL_MS[route], prefer);
+      const { result, model } = await askGemini(env, image, mime, job, route, prefer);
       return reply({ ...result, model }, 200);
     } catch (e) {
       const busy = e && [429, 500, 502, 503, 504].includes(e.status);
@@ -132,24 +135,49 @@ export default {
   },
 };
 
-async function askGemini(env, image, mime, job, totalMs, prefer) {
+// Runs the full models and the lite models side by side. A full model's answer is used
+// if it comes within WAIT_FOR_FULL_MS; after that the lite answer is used straight away.
+async function askGemini(env, image, mime, job, route, prefer) {
   const custom = /^[A-Za-z0-9._-]{1,80}$/.test(env.GEMINI_MODEL || '') ? [env.GEMINI_MODEL] : [];
   const first = [...custom, ...(prefer ? [prefer] : [])];
   const models = [...first, ...MODELS.filter((m) => !first.includes(m))];
-  const deadline = Date.now() + totalMs;
-  let lastStatus = 502;
-  let empty = null; // a model that answered but found nothing; used if no model does better
+  const isLite = (m) => /lite/.test(m);
+  const deadline = Date.now() + TOTAL_MS[route];
+  const state = { stop: false, lastStatus: 502 };
+  const full = runGroup(env, image, mime, job, models.filter((m) => !isLite(m)), PER_MODEL_MS.full, deadline, state);
+  const lite = runGroup(env, image, mime, job, models.filter(isLite), PER_MODEL_MS.lite, deadline, state);
+  let handle;
+  try {
+    const timer = new Promise((ok) => { handle = setTimeout(() => ok('wait over'), WAIT_FOR_FULL_MS[route]); });
+    const early = await Promise.race([full, timer]);
+    if (early && early !== 'wait over') return early; // a full model answered in time
+    const fromLite = await lite;
+    if (fromLite) return fromLite;
+    const late = await full;
+    if (late) return late;
+  } finally {
+    clearTimeout(handle);
+    state.stop = true; // no group starts another model after this
+  }
+  const err = new Error('gemini ' + state.lastStatus);
+  err.status = state.lastStatus;
+  throw err;
+}
+
+// Tries the models of one group in order. Resolves { result, model } or null.
+async function runGroup(env, image, mime, job, models, perModelMs, deadline, state) {
+  let empty = null; // answered, but found nothing; used if nothing better comes
   for (const model of models) {
-    const left = deadline - Date.now();
-    if (left < 10_000) break;
+    const left = Math.min(perModelMs, deadline - Date.now());
+    if (state.stop || left < 10_000) break;
     let res;
     try {
       res = await callModel(env, model, image, mime, job.prompt, true, left);
       // Model doesn't accept the thinking setting: ask once more without it.
-      if (res.status === 400) res = await callModel(env, model, image, mime, job.prompt, false, deadline - Date.now());
+      if (res.status === 400) res = await callModel(env, model, image, mime, job.prompt, false, Math.min(perModelMs, deadline - Date.now()));
     } catch (e) {
       console.log('gemini timeout or network error', model, String(e).slice(0, 120));
-      lastStatus = 504;
+      state.lastStatus = 504;
       continue;
     }
     if (res.ok) {
@@ -158,23 +186,19 @@ async function askGemini(env, image, mime, job, totalMs, prefer) {
       const text = parts.map((p) => (typeof p?.text === 'string' && !p.thought ? p.text : '')).join('');
       const parsed = extractJson(text);
       const result = job.clean(parsed);
-      if (job.ok(result)) {
+      if (job.ok(result) || job.saysNo(parsed)) {
         console.log('ok', model, result.lectures.length, 'lectures', (result.doubts || []).length, 'doubts');
         return { result, model };
       }
-      if (job.saysNo(parsed)) return { result, model };
       console.log('empty answer', model);
       empty = empty || { result, model };
       continue;
     }
     console.log('gemini error', model, res.status, (await res.text()).slice(0, 300));
-    lastStatus = res.status;
+    state.lastStatus = res.status;
     if (!TRY_NEXT.includes(res.status)) break; // bad key or bad request: other models won't help
   }
-  if (empty) return empty;
-  const err = new Error('gemini ' + lastStatus);
-  err.status = lastStatus;
-  throw err;
+  return empty;
 }
 
 // Full models think properly (accuracy matters more than speed here); lite models think a little.
@@ -195,7 +219,7 @@ function callModel(env, model, image, mime, prompt, withThinking, left) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
     body,
-    signal: AbortSignal.timeout(Math.max(1_000, Math.min(PER_MODEL_MS, left))),
+    signal: AbortSignal.timeout(Math.max(1_000, left)),
   });
 }
 

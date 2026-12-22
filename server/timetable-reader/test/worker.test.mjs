@@ -102,57 +102,10 @@ test('cleaning rules', () => {
   assert.equal(r.lectures[0].subject, 'Cloud Computing');
 });
 
-test('busy model falls back to the next one', async () => {
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(url);
-    if (calls.length === 1) return new Response('{"error":"busy"}', { status: 503 });
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}' }] } }] }), { status: 200 });
-  };
-  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
-  assert.equal(r.status, 200);
-  assert.equal((await r.json()).lectures.length, 1);
-  assert.match(calls[0], /gemini-3\.8-flash:/);
-  assert.match(calls[1], /gemini-3\.7-flash:/);
-});
 
-test('bad key stops without trying other models', async () => {
-  const calls = mockGemini('', 400);
-  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
-  assert.equal(r.status, 502);
-  assert.equal(calls.length, 2); // once with the think-less setting, once without; no other models
-});
 
-test('an empty or broken answer tries the next model', async () => {
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(url);
-    const text = calls.length === 1 ? '{"isTimetable":true,"lectures":[' : '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}';
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
-  };
-  const r = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
-  assert.equal(r.lectures.length, 1);
-  assert.equal(calls.length, 2);
-});
 
-test('a model that hangs or drops the connection is skipped', async () => {
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(url);
-    if (calls.length === 1) throw new Error('timed out');
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}' }] } }] }), { status: 200 });
-  };
-  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
-  assert.equal(r.status, 200);
-  assert.equal(calls.length, 2);
-});
 
-test('"not a timetable" is believed without trying more models', async () => {
-  const calls = mockGemini('{"isTimetable":false,"lectures":[]}');
-  const r = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
-  assert.equal(r.isTimetable, false);
-  assert.equal(calls.length, 1);
-});
 
 test('faculty initials become full names from the key; codes are kept; labs and batches', () => {
   const r = cleanResult({
@@ -173,20 +126,6 @@ test('faculty initials become full names from the key; codes are kept; labs and 
     ['UNIX Practical', '', '', 'lab', 'B2'],
     ['Cloud', 'XY', 'XY', 'lecture', ''],
   ]);
-});
-test('full models think properly, lite models a little; a model that refuses the setting is asked again without it', async () => {
-  const bodies = [];
-  globalThis.fetch = async (url, init) => {
-    const b = JSON.parse(init.body);
-    bodies.push({ url, thinking: b.generationConfig.thinkingConfig || null });
-    if (bodies.length === 1) return new Response('{"error":"bad thinking config"}', { status: 400 });
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}' }] } }] }), { status: 200 });
-  };
-  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
-  assert.equal(r.status, 200);
-  assert.deepEqual(bodies[0].thinking, { thinkingLevel: 'medium' });
-  assert.equal(bodies[1].thinking, null);
-  assert.equal(bodies[0].url, bodies[1].url);
 });
 
 test('/check looks at one day again and returns corrections and doubts', async () => {
@@ -233,10 +172,13 @@ test('/check looks at one day again and returns corrections and doubts', async (
 test('/check asks the model that did the first reading first', async () => {
   const calls = mockGemini('{"lectures":[{"start":"9:00","end":"10:00","subject":"Java"}],"doubts":[]}');
   await worker.fetch(req({ image: IMG, mime: 'image/jpeg', day: 'Mon', model: 'gemini-3.6-flash', lectures: [] }, { path: '/check' }), env);
-  assert.match(calls[0].url, /gemini-3\.6-flash:/);
+  assert.match(calls[0].url, /gemini-3\.6-flash:/); // first in the full group
   const calls2 = mockGemini('{"lectures":[]}');
+  await worker.fetch(req({ image: IMG, mime: 'image/jpeg', day: 'Mon', model: 'gemini-3.1-flash-lite', lectures: [] }, { path: '/check' }), env);
+  assert.ok(calls2.slice(0, 2).some((c) => /gemini-3\.1-flash-lite:/.test(c.url))); // first in the lite group
+  const calls3 = mockGemini('{"lectures":[]}');
   await worker.fetch(req({ image: IMG, mime: 'image/jpeg', day: 'Mon', model: 'evil-model', lectures: [] }, { path: '/check' }), env);
-  assert.match(calls2[0].url, /gemini-3\.8-flash:/); // unknown model names are ignored
+  assert.ok(!calls3.some((c) => /evil/.test(c.url))); // unknown model names are ignored
 });
 
 test('the request body to Gemini is valid JSON', async () => {
@@ -245,4 +187,71 @@ test('the request body to Gemini is valid JSON', async () => {
   const b = JSON.parse(calls[0].init.body);
   assert.equal(b.contents[0].parts[1].inline_data.data, IMG);
   assert.match(b.contents[0].parts[0].text, /cell by cell/);
+});
+
+// Answers per model: by name, a status, 'hang' (throws like a timeout), or text to return.
+function mockModels(plan) {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const model = url.match(/models\/([^:]+):/)[1];
+    calls.push({ model, body: JSON.parse(init.body) });
+    const p = plan[model] ?? 503;
+    if (p === 'hang') throw new Error('TimeoutError');
+    if (typeof p === 'number') return new Response('{"error":"x"}', { status: p });
+    if (typeof p === 'function') return p(calls.filter((c) => c.model === model).length);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: p }] } }] }), { status: 200 });
+  };
+  return calls;
+}
+const ONE = '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}';
+
+test('full and lite models start together; a full answer wins', async () => {
+  const calls = mockModels({ 'gemini-3.8-flash': ONE.replace('Java', 'Full'), 'gemini-3.5-flash-lite': ONE.replace('Java', 'Lite') });
+  const out = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
+  assert.equal(out.lectures[0].subject, 'Full');
+  assert.equal(out.model, 'gemini-3.8-flash');
+  assert.deepEqual(calls.map((c) => c.model).slice(0, 2).sort(), ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+});
+
+test('when every full model is busy, the lite answer is used at once', async () => {
+  const calls = mockModels({ 'gemini-3.5-flash-lite': ONE });
+  const t = Date.now();
+  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).model, 'gemini-3.5-flash-lite');
+  assert.ok(Date.now() - t < 5000);
+  assert.ok(calls.some((c) => c.model === 'gemini-3.7-flash'));
+});
+
+test('a hanging or broken model is skipped for the next one in its group', async () => {
+  mockModels({ 'gemini-3.8-flash': 'hang', 'gemini-3.7-flash': '{"isTimetable":true,"lectures":[', 'gemini-3.6-flash': ONE, 'gemini-3.5-flash-lite': 'hang', 'gemini-3.1-flash-lite': 503 });
+  const out = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
+  assert.equal(out.model, 'gemini-3.6-flash');
+});
+
+test('all busy gives a friendly 503; a bad key stops each group at once', async () => {
+  mockModels({});
+  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  assert.equal(r.status, 503);
+  assert.match((await r.json()).error, /busy/);
+  const calls = mockModels({ 'gemini-3.8-flash': 400, 'gemini-3.5-flash-lite': 400 });
+  const r2 = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  assert.equal(r2.status, 502);
+  assert.deepEqual(calls.map((c) => c.model).sort(), ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.8-flash']);
+  assert.ok(!(await r2.text()).includes('secret'));
+});
+
+test('"not a timetable" is believed', async () => {
+  mockModels({ 'gemini-3.8-flash': '{"isTimetable":false,"lectures":[]}' });
+  const out = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
+  assert.equal(out.isTimetable, false);
+});
+
+test('full models think at medium, lite models low; refused setting is retried without it', async () => {
+  const calls = mockModels({ 'gemini-3.8-flash': (n) => (n === 1 ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: ONE }] } }] }), { status: 200 })), 'gemini-3.5-flash-lite': 'hang' });
+  await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  const full = calls.filter((c) => c.model === 'gemini-3.8-flash');
+  assert.deepEqual(full[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'medium' });
+  assert.equal(full[1].body.generationConfig.thinkingConfig, undefined);
+  assert.deepEqual(calls.find((c) => c.model === 'gemini-3.5-flash-lite').body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
 });

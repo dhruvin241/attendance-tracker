@@ -23,7 +23,7 @@ const MAX_SIDE = 2400;
 const QUALITY = 0.92;
 const MAX_PDF_BYTES = 5_000_000;
 const TIMEOUT_MS = 170_000; // the server may try a few AI models before answering
-const PARALLEL_CHECKS = 2;
+const PARALLEL_CHECKS = 6; // every day is checked at the same time
 
 function config() {
   const c = Constants.expoConfig?.extra?.timetableReader || {};
