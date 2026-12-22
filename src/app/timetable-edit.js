@@ -13,7 +13,7 @@ import { WEEKDAY_SHORT, maxDate, minutesOf, niceDate, shortDate } from '../lib/d
 import { LIMITS } from '../lib/limits';
 import { LectureForm } from '../components/LectureForm';
 import { photoReaderReady, pickPhoto, readPhoto } from '../lib/photoReader';
-import { planDraft } from '../lib/timetablePhoto';
+import { batchesIn, forBatch, planDraft } from '../lib/timetablePhoto';
 
 let tmpKey = 0;
 
@@ -29,7 +29,7 @@ export default function TimetableEdit() {
   const [day, setDay] = useState(1);
   const [editing, setEditing] = useState(null); // slot _k or 'new'
   const [saving, setSaving] = useState(false);
-  const [photo, setPhoto] = useState(null); // null | 'choose' | 'reading' | { lectures }
+  const [photo, setPhoto] = useState(null); // null | 'choose' | 'reading' | { lectures, batches } | { lectures, plan }
 
   const daySlots = useMemo(() => draft.filter((x) => x.weekday === day).sort((a, b) => minutesOf(a.start) - minutesOf(b.start)), [draft, day]);
   const name = (id) => subjectLabel(state.subjects.find((x) => x.id === id));
@@ -103,7 +103,13 @@ export default function TimetableEdit() {
       Alert.alert('Could not read the photo', res.error);
       return;
     }
-    setPhoto({ lectures: res.lectures, plan: planDraft(res.lectures, state.subjects) });
+    const batches = batchesIn(res.lectures);
+    if (batches.length) setPhoto({ lectures: res.lectures, batches });
+    else showPlan(res.lectures);
+  }
+
+  function showPlan(lectures) {
+    setPhoto({ lectures, plan: planDraft(lectures, state.subjects) });
   }
 
   async function usePhoto() {
@@ -242,8 +248,19 @@ export default function TimetableEdit() {
       ) : null}
 
       {photo === 'reading' ? (
-        <Sheet visible onClose={() => {}} title="Reading your timetable…" subtitle="This can take up to 30 seconds.">
+        <Sheet visible onClose={() => {}} title="Reading your timetable…" subtitle="This can take up to a minute. Keep the app open.">
           <ActivityIndicator color={C.green} size="large" style={{ marginVertical: 20 }} />
+        </Sheet>
+      ) : null}
+
+      {photo && photo.batches ? (
+        <Sheet visible onClose={() => setPhoto(null)} title="Which batch are you in?" subtitle={`Some labs or periods are batch-wise (${photo.batches.join(', ')}). Only your batch's periods will be added.`}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {photo.batches.map((b) => (
+              <Button key={b} title={b} kind="soft" style={{ minWidth: 72 }} onPress={() => showPlan(forBatch(photo.lectures, b))} />
+            ))}
+          </View>
+          <Button title="Keep every batch" kind="soft" onPress={() => showPlan(photo.lectures)} />
         </Sheet>
       ) : null}
 

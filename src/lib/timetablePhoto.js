@@ -8,8 +8,11 @@ import { LIMITS } from './limits.js';
 import { subjectKey } from './subjects.js';
 
 const MAX_LECTURES = 150;
+const MAX_NAME = LIMITS.nameLength;
+// ---- cleaning: same code as in server/timetable-reader/worker.js (a test checks they match) ----
 const DAY_NUM = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-const SKIP = /^(break|short break|lunch|lunch break|recess|free|free period|-+|—|nil|na|n\/a)$/i;
+const SKIP = /^(break|short break|lunch|lunch break|recess|free|free period|library|-+|—|nil|na|n\/a)$/i;
+const LAB_WORD = /\b(lab|labs|laboratory|practical|practicals|prac)\b/i;
 
 export function dayNumber(v) {
   if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 6) return v;
@@ -33,6 +36,7 @@ export function toMinutes(v) {
 }
 
 const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+const code = (v) => (typeof v === 'string' ? v : '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export function cleanName(v) {
   if (typeof v !== 'string') return '';
@@ -40,38 +44,86 @@ export function cleanName(v) {
     .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, LIMITS.nameLength);
+    .slice(0, MAX_NAME);
 }
 
-/** One faculty's short name. More than one (like "AB/CD" for a shared lab) gives "". */
-export function cleanFaculty(v) {
+/** The timetable's faculty key: short code -> full name. */
+export function facultyMap(list) {
+  const map = new Map();
+  if (!Array.isArray(list)) return map;
+  for (const row of list.slice(0, 100)) {
+    if (!row || typeof row !== 'object') continue;
+    const k = code(row.short);
+    const full = cleanName(row.full);
+    if (k && full && !map.has(k)) map.set(k, full);
+  }
+  return map;
+}
+
+/** One faculty: full name from the key if it has one. More than one (like "AB/CD") gives "". */
+export function resolveFaculty(v, map) {
   const f = cleanName(v);
   if (!f || /[\/,&+]|\band\b/i.test(f)) return '';
-  return f;
+  return (map && map.get(code(f))) || f;
 }
 
-/** Checks an answer and returns { isTimetable, lectures: [{ day, start, end, subject, faculty }] }. */
+/** "B1", "Batch A"... "" when the period is for the whole class. */
+export function cleanBatch(v) {
+  const b = cleanName(v).slice(0, 12);
+  return /^(all|none|whole|class|-|na|n\/a)$/i.test(b) ? '' : b;
+}
+
+/**
+ * Checks an answer and returns
+ * { isTimetable, lectures: [{ day, start, end, subject, faculty, kind: 'lecture' | 'lab', batch }] }.
+ * A lab never has a faculty (both faculties take it), and its name always says "Lab",
+ * so it stays a separate subject from the theory lectures.
+ */
 export function cleanResult(obj) {
   const out = { isTimetable: false, lectures: [] };
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.lectures)) return out;
+  const key = facultyMap(obj.facultyKey);
   const seen = new Set();
   for (const item of obj.lectures.slice(0, MAX_LECTURES * 2)) {
     if (!item || typeof item !== 'object') continue;
     const day = dayNumber(item.day);
     const s = toMinutes(item.start);
     const e = toMinutes(item.end);
-    const subject = cleanName(item.subject);
+    let subject = cleanName(item.subject);
     if (!day || s == null || e == null || !subject || SKIP.test(subject)) continue;
     if (e <= s || e - s > 6 * 60 || s < 6 * 60 || e > 22 * 60) continue;
-    const key = `${day}|${s}|${e}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.lectures.push({ day, start: hhmm(s), end: hhmm(e), subject, faculty: cleanFaculty(item.faculty) });
+    const lab = item.kind === 'lab' || LAB_WORD.test(subject);
+    if (lab && !LAB_WORD.test(subject)) subject = cleanName(`${subject} Lab`);
+    const batch = cleanBatch(item.batch);
+    const seenKey = `${day}|${s}|${e}|${code(batch)}`;
+    if (seen.has(seenKey)) continue;
+    seen.add(seenKey);
+    out.lectures.push({
+      day, start: hhmm(s), end: hhmm(e), subject,
+      faculty: lab ? '' : resolveFaculty(item.faculty, key),
+      kind: lab ? 'lab' : 'lecture',
+      batch,
+    });
     if (out.lectures.length >= MAX_LECTURES) break;
   }
-  out.lectures.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
+  out.lectures.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start) || a.batch.localeCompare(b.batch));
   out.isTimetable = out.lectures.length > 0;
   return out;
+}
+// ---- end of shared cleaning ----
+
+/** Batch names found in the timetable, like ["B1", "B2"]. Empty when nothing is batch-wise. */
+export function batchesIn(lectures) {
+  const seen = new Map();
+  for (const l of lectures) if (l.batch && !seen.has(code(l.batch))) seen.set(code(l.batch), l.batch);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+/** Keeps whole-class periods plus the chosen batch's periods. batch = null keeps everything. */
+export function forBatch(lectures, batch) {
+  if (!batch) return lectures;
+  const want = code(batch);
+  return lectures.filter((l) => !l.batch || code(l.batch) === want);
 }
 
 /**

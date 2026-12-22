@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import NodeFs from 'node:fs';
 import * as D from '../src/lib/dates.js';
 import * as A from '../src/lib/attendance.js';
 
@@ -250,9 +251,9 @@ test('photo answer is cleaned again in the app', () => {
     null,
   ] });
   assert.deepEqual(r.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '' },
-    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '' },
-    { day: 3, start: '15:00', end: '16:00', subject: 'Night', faculty: '' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '', kind: 'lecture', batch: '' },
+    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '', kind: 'lab', batch: '' },
+    { day: 3, start: '15:00', end: '16:00', subject: 'Night', faculty: '', kind: 'lecture', batch: '' },
   ]);
   assert.deepEqual(P.cleanResult('nonsense'), { isTimetable: false, lectures: [] });
   assert.deepEqual(P.cleanResult({ lectures: 'x' }), { isTimetable: false, lectures: [] });
@@ -341,4 +342,37 @@ test('photo reader keeps one faculty and drops shared ones', () => {
   const plan = P.planDraft(r.lectures, [{ id: 'x', name: 'Adv. Java', faculty: 'rs' }]);
   assert.equal(plan.slots[0].subjectId, 'x');
   assert.deepEqual(plan.newSubjects, [{ name: 'Adv Java', faculty: 'KP' }, { name: 'Java Lab', faculty: '' }]);
+});
+
+import * as W from '../server/timetable-reader/worker.js';
+
+test('app and server clean photo answers the same way', () => {
+  const sample = {
+    facultyKey: [{ short: 'RS', full: 'Prof. Riya Shah' }],
+    lectures: [
+      { day: 'Mon', start: '9:00', end: '10:00', subject: 'Adv Java', faculty: 'RS' },
+      { day: 'Mon', start: '10:00', end: '12:00', subject: 'Java', kind: 'lab', faculty: 'RS/KP', batch: 'B2' },
+      { day: 'Mon', start: '10:00', end: '12:00', subject: 'UNIX Lab', faculty: 'MJ', batch: 'B1' },
+      { day: 'Tue', start: '1:30', end: '2:30', subject: 'Cloud\u202E', faculty: 'Dr. A & Dr. B' },
+      { day: 'Sun', start: '9:00', end: '10:00', subject: 'X' },
+    ],
+  };
+  assert.deepEqual(P.cleanResult(sample), W.cleanResult(sample));
+  // the shared cleaning code is the same text in both files
+  const fs = NodeFs;
+  const grab = (f) => { const t = fs.readFileSync(f, 'utf8'); return t.slice(t.indexOf('const DAY_NUM'), t.indexOf('// ---- end of shared cleaning')); };
+  assert.equal(grab('src/lib/timetablePhoto.js'), grab('server/timetable-reader/worker.js'));
+});
+
+test('batch-wise periods: pick your batch', () => {
+  const r = P.cleanResult({ lectures: [
+    { day: 'Mon', start: '9:00', end: '10:00', subject: 'Adv Java', faculty: 'RS' },
+    { day: 'Mon', start: '10:00', end: '12:00', subject: 'Java Lab', batch: 'B2' },
+    { day: 'Mon', start: '10:00', end: '12:00', subject: 'UNIX Lab', batch: 'B1' },
+    { day: 'Tue', start: '10:00', end: '12:00', subject: 'UNIX Lab', batch: 'B10' },
+  ] });
+  assert.deepEqual(P.batchesIn(r.lectures), ['B1', 'B2', 'B10']);
+  assert.deepEqual(P.forBatch(r.lectures, 'b1').map((l) => l.subject), ['Adv Java', 'UNIX Lab']);
+  assert.equal(P.forBatch(r.lectures, null).length, 4);
+  assert.deepEqual(P.batchesIn(P.cleanResult({ lectures: [{ day: 'Mon', start: '9:00', end: '10:00', subject: 'A' }] }).lectures), []);
 });

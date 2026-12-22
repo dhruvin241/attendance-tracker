@@ -28,8 +28,8 @@ test('good photo returns cleaned lectures and key stays server-side', async () =
   assert.equal(res.status, 200);
   const out = await res.json();
   assert.deepEqual(out.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '' },
-    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '', kind: 'lecture', batch: '' },
+    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '', kind: 'lab', batch: '' },
   ]);
   assert.equal(calls[0].init.headers['x-goog-api-key'], 'secret-key');
   assert.ok(!JSON.stringify(out).includes('secret-key'));
@@ -61,7 +61,7 @@ test('Gemini errors become friendly messages', async () => {
   const r1 = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r1.status, 503);
   assert.match((await r1.json()).error, /busy/);
-  mockGemini('', 500);
+  mockGemini('', 403);
   const r2 = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r2.status, 502);
   assert.ok(!(await r2.text()).includes('secret'));
@@ -109,8 +109,8 @@ test('busy model falls back to the next one', async () => {
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 200);
   assert.equal((await r.json()).lectures.length, 1);
-  assert.match(calls[0], /gemini-3\.5-flash/);
-  assert.match(calls[1], /gemini-3\.1-flash-lite/);
+  assert.match(calls[0], /gemini-3\.8-flash:/);
+  assert.match(calls[1], /gemini-3\.7-flash:/);
 });
 
 test('bad key stops without trying other models', async () => {
@@ -118,4 +118,55 @@ test('bad key stops without trying other models', async () => {
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 502);
   assert.equal(calls.length, 1);
+});
+
+test('an empty or broken answer tries the next model', async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    const text = calls.length === 1 ? '{"isTimetable":true,"lectures":[' : '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}';
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+  };
+  const r = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
+  assert.equal(r.lectures.length, 1);
+  assert.equal(calls.length, 2);
+});
+
+test('a model that hangs or drops the connection is skipped', async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (calls.length === 1) throw new Error('timed out');
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}' }] } }] }), { status: 200 });
+  };
+  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  assert.equal(r.status, 200);
+  assert.equal(calls.length, 2);
+});
+
+test('"not a timetable" is believed without trying more models', async () => {
+  const calls = mockGemini('{"isTimetable":false,"lectures":[]}');
+  const r = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
+  assert.equal(r.isTimetable, false);
+  assert.equal(calls.length, 1);
+});
+
+test('faculty initials become full names from the key; labs and batches', () => {
+  const r = cleanResult({
+    facultyKey: [{ short: 'RS', full: 'Prof. Riya Shah' }, { short: 'K.P.', full: 'Dr. Kunal Patel' }],
+    lectures: [
+      { day: 'Mon', start: '09:00', end: '10:00', subject: 'Advanced Java', kind: 'lecture', faculty: 'RS', batch: '' },
+      { day: 'Mon', start: '10:00', end: '11:00', subject: 'Advanced Java', kind: 'lecture', faculty: 'kp', batch: '' },
+      { day: 'Mon', start: '11:00', end: '13:00', subject: 'Advanced Java', kind: 'lab', faculty: 'RS/KP', batch: 'B1' },
+      { day: 'Mon', start: '11:00', end: '13:00', subject: 'UNIX Practical', kind: 'lecture', faculty: 'MJ', batch: 'B2' },
+      { day: 'Tue', start: '09:00', end: '10:00', subject: 'Cloud', kind: 'lecture', faculty: 'XY', batch: 'All' },
+    ],
+  });
+  assert.deepEqual(r.lectures.map((l) => [l.subject, l.faculty, l.kind, l.batch]), [
+    ['Advanced Java', 'Prof. Riya Shah', 'lecture', ''],
+    ['Advanced Java', 'Dr. Kunal Patel', 'lecture', ''],
+    ['Advanced Java Lab', '', 'lab', 'B1'],
+    ['UNIX Practical', '', 'lab', 'B2'],
+    ['Cloud', 'XY', 'lecture', ''],
+  ]);
 });
