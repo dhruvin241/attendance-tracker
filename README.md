@@ -1,5 +1,10 @@
 # Attendance Tracker
 
+## [⬇️ Download the app (Android APK)](https://github.com/dhruvin241/attendance-tracker/releases/latest/download/Attendance.apk)
+
+Tap the link above on your Android phone, open the downloaded file and tap **Install**.
+If Android asks, allow installing from your browser or Files app. This link always gives the newest version.
+
 An attendance app for college students. You add your timetable once, tick off
 each lecture as Attended or Not attended, and it tells you your percentage for
 every subject, and how many hours you can skip or still need to attend to stay

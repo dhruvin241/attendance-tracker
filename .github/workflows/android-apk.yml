@@ -128,7 +128,7 @@ jobs:
             TITLE="Attendance ${APP_VERSION}"; FLAGS=""
             NOTES="Download **${APK}** below and open it on your Android phone. If Android asks, allow installing from this app (Chrome, Files or WhatsApp)."
           else
-            TITLE="Attendance ${APP_VERSION} (test build)"; FLAGS="--prerelease"
+            TITLE="Attendance ${APP_VERSION} (test build)"; FLAGS="--latest"
             NOTES="**Test build**, not signed with the release key. Fine for trying the app. The real release can't install over it: you'd have to uninstall this one first, and that deletes its attendance."
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
