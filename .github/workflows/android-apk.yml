@@ -103,12 +103,15 @@ jobs:
         run: |
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk "out/Attendance-${APP_VERSION}${SUFFIX}.apk"
+          # Same file with a fixed name, so one short link always gets the newest app:
+          # https://github.com/<owner>/<repo>/releases/latest/download/Attendance.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/Attendance.apk
           rm -f "$RUNNER_TEMP/release.keystore"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Attendance-${{ env.APP_VERSION }}${{ env.SUFFIX }}
-          path: out/*.apk
+          path: out/Attendance-*.apk
 
       - name: Create the GitHub Release
         env:
