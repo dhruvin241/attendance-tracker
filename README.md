@@ -57,10 +57,6 @@ The screenshots use sample data.
    ```
 3. Keep the phone and laptop on the same Wi-Fi and scan the QR code with Expo Go.
 
-On Windows you can also double-click `start-app.bat` (or `install-and-start.bat`
-after pulling new changes). `run-on-emulator.bat` opens it on an Android Studio
-emulator.
-
 Checks: `npm test` runs the logic tests, `npx expo lint` checks the code.
 
 ## Timetable photo reader
