@@ -255,3 +255,34 @@ test('full models think at medium, lite models low; refused setting is retried w
   assert.equal(full[1].body.generationConfig.thinkingConfig, undefined);
   assert.deepEqual(calls.find((c) => c.model === 'gemini-3.5-flash-lite').body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
 });
+
+// ---- CORS: only the iPhone web app (Cloudflare Pages) may call from a browser ----
+const corsEnv = { GEMINI_API_KEY: 'x' };
+const corsReq = (method, origin, path='/read') => new Request('https://w.dev' + path, { method, headers: origin ? { origin } : {} });
+test('preflight from web app is allowed', async () => {
+  const r = await worker.fetch(corsReq('OPTIONS', 'https://attendance-web.pages.dev'), corsEnv);
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get('access-control-allow-origin'), 'https://attendance-web.pages.dev');
+  assert.match(r.headers.get('access-control-allow-headers'), /x-app-key/);
+});
+test('preview and suffixed project addresses are allowed', async () => {
+  for (const o of ['https://abc123.attendance-web.pages.dev', 'https://attendance-web-4x2.pages.dev', 'http://localhost:8081']) {
+    const r = await worker.fetch(corsReq('OPTIONS', o), corsEnv);
+    assert.equal(r.status, 204, o);
+  }
+});
+test('other websites get no CORS', async () => {
+  for (const o of ['https://evil.com', 'https://attendance-web.pages.dev.evil.com', 'https://xattendance-web.pages.dev']) {
+    const r = await worker.fetch(corsReq('OPTIONS', o), corsEnv);
+    assert.equal(r.status, 403, o);
+    assert.equal(r.headers.get('access-control-allow-origin'), null);
+  }
+});
+test('normal responses carry CORS for the web app, none for the Android app', async () => {
+  const a = await worker.fetch(corsReq('GET', 'https://attendance-web.pages.dev'), corsEnv);
+  assert.equal(a.status, 405);
+  assert.equal(a.headers.get('access-control-allow-origin'), 'https://attendance-web.pages.dev');
+  const b = await worker.fetch(corsReq('GET', ''), corsEnv);
+  assert.equal(b.status, 405);
+  assert.equal(b.headers.get('access-control-allow-origin'), null);
+});

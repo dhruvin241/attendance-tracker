@@ -85,6 +85,15 @@ const recent = new Map(); // best-effort per-IP limiter (per worker instance)
 
 export default {
   async fetch(request, env) {
+    const cors = corsHeaders(request.headers.get('origin') || '');
+    if (request.method === 'OPTIONS') return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
+    const res = await handle(request, env);
+    if (cors) for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    return res;
+  },
+};
+
+async function handle(request, env) {
     const url = new URL(request.url);
     const route = url.pathname === '/read' ? 'read' : url.pathname === '/check' ? 'check' : null;
     if (!route) return reply({ error: 'Not found' }, 404);
@@ -132,8 +141,7 @@ export default {
       const busy = e && [429, 500, 502, 503, 504].includes(e.status);
       return reply({ error: busy ? 'The AI is busy right now. Try again in a minute.' : 'Could not read the file. Try again.' }, busy ? 503 : 502);
     }
-  },
-};
+}
 
 // Runs the full models and the lite models side by side. A full model's answer is used
 // if it comes within WAIT_FOR_FULL_MS; after that the lite answer is used straight away.
@@ -422,6 +430,22 @@ export function cleanDayCheck(obj, day, facultyKey, subjectKey) {
 // ---- end of shared cleaning ----
 
 // ---------- helpers ----------
+
+// The iPhone web app (Cloudflare Pages) calls this server from the browser, so the
+// browser needs these "CORS" headers. Only the web app's own addresses get them.
+// (The Android app isn't a browser and doesn't need them.)
+const WEB_APP = /^https:\/\/([a-z0-9-]+\.)?attendance-web(-[a-z0-9]+)?\.pages\.dev$|^http:\/\/(localhost|127\.0\.0\.1):\d+$/;
+
+function corsHeaders(origin) {
+  if (!WEB_APP.test(origin)) return null;
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'POST, OPTIONS',
+    'access-control-allow-headers': 'content-type, x-app-key',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+  };
+}
 
 function reply(obj, status) {
   return new Response(JSON.stringify(obj), {
