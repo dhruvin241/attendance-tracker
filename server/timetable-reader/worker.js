@@ -434,7 +434,7 @@ export function cleanDayCheck(obj, day, facultyKey, subjectKey) {
 // The iPhone web app (Cloudflare Pages) calls this server from the browser, so the
 // browser needs these "CORS" headers. Only the web app's own addresses get them.
 // (The Android app isn't a browser and doesn't need them.)
-const WEB_APP = /^https:\/\/([a-z0-9-]+\.)?attendance-web(-[a-z0-9]+)?\.pages\.dev$|^http:\/\/(localhost|127\.0\.0\.1):\d+$/;
+const WEB_APP = /^https:\/\/([a-z0-9-]+\.)?(attendance-web|attendr)(-[a-z0-9]+)?\.pages\.dev$|^http:\/\/(localhost|127\.0\.0\.1):\d+$/;
 
 function corsHeaders(origin) {
   if (!WEB_APP.test(origin)) return null;

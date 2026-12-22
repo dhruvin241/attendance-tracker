@@ -266,13 +266,13 @@ test('preflight from web app is allowed', async () => {
   assert.match(r.headers.get('access-control-allow-headers'), /x-app-key/);
 });
 test('preview and suffixed project addresses are allowed', async () => {
-  for (const o of ['https://abc123.attendance-web.pages.dev', 'https://attendance-web-4x2.pages.dev', 'http://localhost:8081']) {
+  for (const o of ['https://abc123.attendance-web.pages.dev', 'https://attendance-web-4x2.pages.dev', 'https://attendr.pages.dev', 'https://f00d.attendr.pages.dev', 'http://localhost:8081']) {
     const r = await worker.fetch(corsReq('OPTIONS', o), corsEnv);
     assert.equal(r.status, 204, o);
   }
 });
 test('other websites get no CORS', async () => {
-  for (const o of ['https://evil.com', 'https://attendance-web.pages.dev.evil.com', 'https://xattendance-web.pages.dev']) {
+  for (const o of ['https://evil.com', 'https://attendance-web.pages.dev.evil.com', 'https://xattendance-web.pages.dev', 'https://notattendr.pages.dev', 'https://attendr.pages.dev.evil.com']) {
     const r = await worker.fetch(corsReq('OPTIONS', o), corsEnv);
     assert.equal(r.status, 403, o);
     assert.equal(r.headers.get('access-control-allow-origin'), null);
