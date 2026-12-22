@@ -28,9 +28,10 @@ test('good photo returns cleaned lectures and key stays server-side', async () =
   assert.equal(res.status, 200);
   const out = await res.json();
   assert.deepEqual(out.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '', kind: 'lecture', batch: '' },
-    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '', kind: 'lab', batch: '' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', subjectCode: '', faculty: '', facultyCode: '', kind: 'lecture', batch: '' },
+    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab', subjectCode: '', faculty: '', facultyCode: '', kind: 'lab', batch: '' },
   ]);
+  assert.ok(out.model);
   assert.equal(calls[0].init.headers['x-goog-api-key'], 'secret-key');
   assert.ok(!JSON.stringify(out).includes('secret-key'));
 });
@@ -46,9 +47,10 @@ test('bad bodies are rejected before calling Gemini', async () => {
   const calls = mockGemini('{}');
   assert.equal((await worker.fetch(req('not json'), env)).status, 400);
   assert.equal((await worker.fetch(req({ image: IMG, mime: 'image/gif' }), env)).status, 400);
+  assert.equal((await worker.fetch(req({ image: IMG, mime: 'application/pdf' }, { path: '/check' }), env)).status, 400); // no day
   assert.equal((await worker.fetch(req({ image: 'abc', mime: 'image/jpeg' }), env)).status, 400);
   assert.equal((await worker.fetch(req({ image: IMG + '<script>', mime: 'image/jpeg' }), env)).status, 400);
-  assert.equal((await worker.fetch(req({ image: 'A'.repeat(6_000_001), mime: 'image/jpeg' }), env)).status, 413);
+  assert.equal((await worker.fetch(req({ image: 'A'.repeat(8_000_001), mime: 'image/jpeg' }), env)).status, 413);
   assert.equal(calls.length, 0);
 });
 
@@ -70,13 +72,14 @@ test('Gemini errors become friendly messages', async () => {
 test('junk from the AI gives an empty result, not a crash', async () => {
   mockGemini('I cannot read this, sorry');
   const r = await (await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env)).json();
-  assert.deepEqual(r, { isTimetable: false, lectures: [] });
+  assert.equal(r.isTimetable, false);
+  assert.deepEqual(r.lectures, []);
 });
 
 test('rate limit per IP', async () => {
   mockGemini('{"lectures":[]}');
   let last;
-  for (let i = 0; i < 7; i++) last = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }, { ip: '9.9.9.9' }), env);
+  for (let i = 0; i < 31; i++) last = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }, { ip: '9.9.9.9' }), env);
   assert.equal(last.status, 429);
 });
 
@@ -109,8 +112,8 @@ test('busy model falls back to the next one', async () => {
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 200);
   assert.equal((await r.json()).lectures.length, 1);
-  assert.match(calls[0], /gemini-3\.5-flash-lite:/);
-  assert.match(calls[1], /gemini-3\.6-flash:/);
+  assert.match(calls[0], /gemini-3\.8-flash:/);
+  assert.match(calls[1], /gemini-3\.7-flash:/);
 });
 
 test('bad key stops without trying other models', async () => {
@@ -151,27 +154,27 @@ test('"not a timetable" is believed without trying more models', async () => {
   assert.equal(calls.length, 1);
 });
 
-test('faculty initials become full names from the key; labs and batches', () => {
+test('faculty initials become full names from the key; codes are kept; labs and batches', () => {
   const r = cleanResult({
     facultyKey: [{ short: 'RS', full: 'Prof. Riya Shah' }, { short: 'K.P.', full: 'Dr. Kunal Patel' }],
+    subjectKey: [{ code: 'AJ', name: 'Advanced Java' }],
     lectures: [
-      { day: 'Mon', start: '09:00', end: '10:00', subject: 'Advanced Java', kind: 'lecture', faculty: 'RS', batch: '' },
+      { day: 'Mon', start: '09:00', end: '10:00', subjectCode: 'AJ', subject: 'AJ', kind: 'lecture', faculty: 'RS', batch: '' },
       { day: 'Mon', start: '10:00', end: '11:00', subject: 'Advanced Java', kind: 'lecture', faculty: 'kp', batch: '' },
       { day: 'Mon', start: '11:00', end: '13:00', subject: 'Advanced Java', kind: 'lab', faculty: 'RS/KP', batch: 'B1' },
       { day: 'Mon', start: '11:00', end: '13:00', subject: 'UNIX Practical', kind: 'lecture', faculty: 'MJ', batch: 'B2' },
       { day: 'Tue', start: '09:00', end: '10:00', subject: 'Cloud', kind: 'lecture', faculty: 'XY', batch: 'All' },
     ],
   });
-  assert.deepEqual(r.lectures.map((l) => [l.subject, l.faculty, l.kind, l.batch]), [
-    ['Advanced Java', 'Prof. Riya Shah', 'lecture', ''],
-    ['Advanced Java', 'Dr. Kunal Patel', 'lecture', ''],
-    ['Advanced Java Lab', '', 'lab', 'B1'],
-    ['UNIX Practical', '', 'lab', 'B2'],
-    ['Cloud', 'XY', 'lecture', ''],
+  assert.deepEqual(r.lectures.map((l) => [l.subject, l.faculty, l.facultyCode, l.kind, l.batch]), [
+    ['Advanced Java', 'Prof. Riya Shah', 'RS', 'lecture', ''],
+    ['Advanced Java', 'Dr. Kunal Patel', 'kp', 'lecture', ''],
+    ['Advanced Java Lab', '', '', 'lab', 'B1'],
+    ['UNIX Practical', '', '', 'lab', 'B2'],
+    ['Cloud', 'XY', 'XY', 'lecture', ''],
   ]);
 });
-
-test('newest models are asked to think less; a model that refuses that is asked again without it', async () => {
+test('full models think properly, lite models a little; a model that refuses the setting is asked again without it', async () => {
   const bodies = [];
   globalThis.fetch = async (url, init) => {
     const b = JSON.parse(init.body);
@@ -181,7 +184,65 @@ test('newest models are asked to think less; a model that refuses that is asked 
   };
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 200);
-  assert.deepEqual(bodies[0].thinking, { thinkingLevel: 'low' });
+  assert.deepEqual(bodies[0].thinking, { thinkingLevel: 'medium' });
   assert.equal(bodies[1].thinking, null);
   assert.equal(bodies[0].url, bodies[1].url);
+});
+
+test('/check looks at one day again and returns corrections and doubts', async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(init.body);
+    const text = JSON.stringify({
+      lectures: [
+        { start: '09:00', end: '10:00', subjectCode: 'AP', subject: 'Android Programming', kind: 'lecture', faculty: 'SB' },
+        { start: '10:00', end: '11:00', subjectCode: 'PE', subject: 'Prompt Engineering', kind: 'lecture', faculty: 'VP' },
+        { day: 'Fri', start: '14:00', end: '16:00', subjectCode: 'AP-LAB', kind: 'lab', faculty: 'MJ/SB' },
+      ],
+      doubts: [
+        { start: '16:00', end: '17:00', note: 'smudged', options: [{ subjectCode: 'IC', faculty: 'SB' }, { free: true }] },
+        { start: '17:00', end: '18:00', note: 'only one option', options: [{ subjectCode: 'IC' }] },
+      ],
+    });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+  };
+  const body = {
+    image: IMG, mime: 'application/pdf', day: 2,
+    lectures: [{ day: 2, start: '10:00', end: '11:00', subject: 'Data Science using Python', faculty: 'VP' }],
+    subjectKey: [{ code: 'AP', name: 'Android Programming' }, { code: 'PE', name: 'Prompt Engineering' }, { code: 'AP-LAB', name: 'Android Programming - Practical' }, { code: 'IC', name: 'Indian Constitution' }],
+    facultyKey: [{ short: 'SB', full: 'Mr. Smit Bhathgara' }, { short: 'VP', full: 'Mr. Veer Pachchigar' }, { short: 'MJ', full: 'Dr. Mayank Jain' }],
+  };
+  const r = await worker.fetch(req(body, { path: '/check' }), env);
+  assert.equal(r.status, 200);
+  const out = await r.json();
+  // every item is for Tuesday, whatever the AI wrote; names come from the timetable's lists
+  assert.deepEqual(out.lectures.map((l) => [l.day, l.start, l.subject, l.faculty]), [
+    [2, '09:00', 'Android Programming', 'Mr. Smit Bhathgara'],
+    [2, '10:00', 'Prompt Engineering', 'Mr. Veer Pachchigar'],
+    [2, '14:00', 'Android Programming - Practical', ''],
+  ]);
+  assert.equal(out.doubts.length, 1); // a "doubt" with one option is not a question
+  assert.equal(out.doubts[0].options[0].subject, 'Indian Constitution');
+  assert.equal(out.doubts[0].options[1], null);
+  // the prompt names the day and carries the first reading; the PDF goes to Gemini as a PDF
+  assert.match(sent[0], /Look ONLY at the Tuesday row/);
+  assert.match(sent[0], /Data Science using Python/);
+  assert.match(sent[0], /"mime_type":"application\/pdf"/);
+});
+
+test('/check asks the model that did the first reading first', async () => {
+  const calls = mockGemini('{"lectures":[{"start":"9:00","end":"10:00","subject":"Java"}],"doubts":[]}');
+  await worker.fetch(req({ image: IMG, mime: 'image/jpeg', day: 'Mon', model: 'gemini-3.6-flash', lectures: [] }, { path: '/check' }), env);
+  assert.match(calls[0].url, /gemini-3\.6-flash:/);
+  const calls2 = mockGemini('{"lectures":[]}');
+  await worker.fetch(req({ image: IMG, mime: 'image/jpeg', day: 'Mon', model: 'evil-model', lectures: [] }, { path: '/check' }), env);
+  assert.match(calls2[0].url, /gemini-3\.8-flash:/); // unknown model names are ignored
+});
+
+test('the request body to Gemini is valid JSON', async () => {
+  const calls = mockGemini('{"lectures":[]}');
+  await worker.fetch(req({ image: IMG, mime: 'image/png' }), env);
+  const b = JSON.parse(calls[0].init.body);
+  assert.equal(b.contents[0].parts[1].inline_data.data, IMG);
+  assert.match(b.contents[0].parts[0].text, /cell by cell/);
 });

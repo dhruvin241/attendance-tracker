@@ -251,12 +251,12 @@ test('photo answer is cleaned again in the app', () => {
     null,
   ] });
   assert.deepEqual(r.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '', kind: 'lecture', batch: '' },
-    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '', kind: 'lab', batch: '' },
-    { day: 3, start: '15:00', end: '16:00', subject: 'Night', faculty: '', kind: 'lecture', batch: '' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', subjectCode: '', faculty: '', facultyCode: '', kind: 'lecture', batch: '' },
+    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab', subjectCode: '', faculty: '', facultyCode: '', kind: 'lab', batch: '' },
+    { day: 3, start: '15:00', end: '16:00', subject: 'Night', subjectCode: '', faculty: '', facultyCode: '', kind: 'lecture', batch: '' },
   ]);
-  assert.deepEqual(P.cleanResult('nonsense'), { isTimetable: false, lectures: [] });
-  assert.deepEqual(P.cleanResult({ lectures: 'x' }), { isTimetable: false, lectures: [] });
+  assert.equal(P.cleanResult('nonsense').lectures.length, 0);
+  assert.equal(P.cleanResult({ lectures: 'x' }).isTimetable, false);
 });
 
 test('photo lectures match existing subjects and create new ones once', () => {
@@ -375,4 +375,85 @@ test('batch-wise periods: pick your batch', () => {
   assert.deepEqual(P.forBatch(r.lectures, 'b1').map((l) => l.subject), ['Adv Java', 'UNIX Lab']);
   assert.equal(P.forBatch(r.lectures, null).length, 4);
   assert.deepEqual(P.batchesIn(P.cleanResult({ lectures: [{ day: 'Mon', start: '9:00', end: '10:00', subject: 'A' }] }).lectures), []);
+});
+
+import * as K from '../src/lib/timetableChecks.js';
+
+// The SCET Sem 6 timetable that was misread (22 Dec 2026), as the first reading came back.
+const SCET_KEYS = {
+  facultyKey: [
+    ['KP', 'Dr. Kaushika Pal'], ['JA', 'Dr. Jayana Ahuja'], ['VP', 'Mr.Veer Pachchigar'], ['PK', 'Dr. Prashant Keswani'],
+    ['MJ', 'Dr. Mayank Jain'], ['BP', 'Mr.Bikash Pradhan'], ['KNP', 'Prof. Karuna N. Patel'], ['KB', 'Khyati Bhavsar'],
+    ['ZV', 'Dr. Zankhana Vaishnav'], ['SB', 'Mr. Smit Bhathgara'], ['SM', 'Saloni Aakash Mevawala'],
+  ].map(([short, full]) => ({ short, full })),
+  subjectKey: [
+    ['AP', 'Android Programming'], ['DSP', 'Data Science using Python'], ['IoT', 'Internet of Things'], ['BIA', 'Business Intelligence and Analytics'],
+    ['PE', 'Prompt Engineering'], ['Seminar', 'Seminar'], ['AP-LAB', 'Android Programming - Practical'], ['DSP-LAB', 'Data Science using Python - Practical'],
+    ['IoT-LAB', 'Internet of Things - Practical'], ['BIA-LAB', 'Business Intelligence & Analytics-Practical'], ['IC', 'Indian Constituion'], ['PE-T', 'Prompt Engineering -Tutorial'],
+  ].map(([code, name]) => ({ code, name })),
+};
+const L = (day, start, end, subjectCode, faculty, kind = 'lecture') => ({ day, start, end, subjectCode, subject: subjectCode, kind, faculty });
+
+test('rule checks catch what the first SCET reading got wrong, and nothing else', () => {
+  const r = P.cleanResult({
+    ...SCET_KEYS,
+    lectures: [
+      L('Mon', '9:00', '10:00', 'AP', 'AP'), // subject code read as faculty
+      L('Mon', '10:00', '11:00', 'IoT', 'VP'),
+      L('Mon', '11:15', '1:15', 'AP-LAB', 'MJ/SB', 'lab'),
+      L('Mon', '2:00', '3:00', 'IC', 'IC'), // subject code read as faculty
+      L('Mon', '3:00', '4:00', 'PE-T', 'SB/BP'),
+      L('Tue', '11:15', '1:15', 'DSP-LAB', 'KP/SM', 'lab'),
+      L('Wed', '11:15', '1:15', 'BIA-LAB', 'KNP/KB', 'lab'),
+      L('Thu', '2:00', '3:00', 'IoT-LAB', 'ZV/KB', 'lab'), // 2-hour lab cut to 1 hour
+      L('Fri', '9:00', '10:00', 'AP', 'MJ'),
+      L('Fri', '11:15', '1:15', 'IoT-LAB', 'VP/KB', 'lab'),
+    ],
+  });
+  const { doubts, missing } = K.findProblems(r.lectures, r.facultyKey, r.subjectKey);
+  assert.deepEqual(doubts.map((d) => `${d.day} ${d.start}-${d.end}`), ['1 09:00-10:00', '1 14:00-15:00', '4 14:00-16:00']);
+  // "AP" on Monday 9:00: the only real Android Programming faculty seen that week is offered, or no name
+  assert.deepEqual(doubts[0].options.map((o) => o.faculty), ['Dr. Mayank Jain', '']);
+  // the short lab: 2 hours or as read
+  assert.deepEqual(doubts[2].options.map((o) => o.end), ['16:00', '15:00']);
+  // subjects on the list that never appeared
+  assert.ok(missing.includes('Prompt Engineering'));
+  assert.ok(missing.includes('Seminar'));
+  // answering fixes the slot and nothing else
+  const fixed = K.applyAnswer(r.lectures, doubts[2], doubts[2].options[0]);
+  assert.equal(fixed.find((l) => l.day === 4).end, '16:00');
+  assert.equal(fixed.length, r.lectures.length);
+});
+
+test('a clean timetable gets no questions', () => {
+  const r = P.cleanResult({
+    ...SCET_KEYS,
+    lectures: [
+      L('Mon', '9:00', '10:00', 'AP', 'SB'), L('Mon', '11:15', '1:15', 'AP-LAB', 'MJ/SB', 'lab'),
+      L('Tue', '11:15', '1:15', 'DSP-LAB', 'KP/SM', 'lab'), L('Tue', '2:00', '4:00', 'AP-LAB', 'MJ/SB', 'lab'),
+      L('Wed', '2:00', '3:00', 'PE', 'SB'), L('Fri', '3:00', '4:00', 'DSP', 'SM'),
+    ],
+  });
+  assert.deepEqual(K.findProblems(r.lectures, r.facultyKey, r.subjectKey).doubts, []);
+  assert.deepEqual(r.lectures.map((l) => l.faculty), ['Mr. Smit Bhathgara', '', '', '', 'Mr. Smit Bhathgara', 'Saloni Aakash Mevawala']);
+});
+
+test('two periods at the same time become one question; "no class" removes the slot', () => {
+  // (exactly the same slot twice is already dropped while cleaning; a partly overlapping one is a question)
+  const r = P.cleanResult({ lectures: [L('Tue', '10:00', '11:00', 'PE', ''), L('Tue', '10:00', '12:00', 'DSP', '')] });
+  const { doubts } = K.findProblems(r.lectures, [], []);
+  assert.equal(doubts.length, 1);
+  assert.equal(K.applyAnswer(r.lectures, doubts[0], doubts[0].options[0]).length, 1);
+  assert.equal(K.applyAnswer(r.lectures, doubts[0], null).length, 0);
+  // different batches at the same time are not a clash
+  const b = P.cleanResult({ lectures: [{ ...L('Mon', '11:15', '1:15', 'AP-LAB', '', 'lab'), batch: 'B1' }, { ...L('Mon', '11:15', '1:15', 'DSP-LAB', '', 'lab'), batch: 'B2' }] });
+  assert.equal(K.findProblems(b.lectures, [], []).doubts.length, 0);
+});
+
+test('a re-cleaned server answer keeps names and codes (app cleans the server answer again)', () => {
+  const once = W.cleanResult({ ...SCET_KEYS, lectures: [L('Fri', '3:00', '4:00', 'DSP', 'SM'), L('Mon', '2:00', '3:00', 'IC', 'IC')] });
+  const twice = P.cleanResult(once);
+  assert.deepEqual(twice.lectures, once.lectures);
+  assert.equal(twice.lectures[1].faculty, 'Saloni Aakash Mevawala');
+  assert.equal(twice.lectures[0].facultyCode, 'IC');
 });

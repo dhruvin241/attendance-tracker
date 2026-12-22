@@ -12,8 +12,9 @@ import { activeVersion } from '../lib/attendance';
 import { WEEKDAY_SHORT, maxDate, minutesOf, niceDate, shortDate } from '../lib/dates';
 import { LIMITS } from '../lib/limits';
 import { LectureForm } from '../components/LectureForm';
-import { photoReaderReady, pickPhoto, readPhoto } from '../lib/photoReader';
+import { photoReaderReady, pickSource, readTimetable } from '../lib/photoReader';
 import { batchesIn, forBatch, planDraft } from '../lib/timetablePhoto';
+import { applyAnswer, doubtsForBatch } from '../lib/timetableChecks';
 
 let tmpKey = 0;
 
@@ -29,7 +30,8 @@ export default function TimetableEdit() {
   const [day, setDay] = useState(1);
   const [editing, setEditing] = useState(null); // slot _k or 'new'
   const [saving, setSaving] = useState(false);
-  const [photo, setPhoto] = useState(null); // null | 'choose' | 'reading' | { lectures, batches } | { lectures, plan }
+  // null | 'choose' | { step: 'reading', progress } | { step: 'batch' | 'doubts' | 'result', ... }
+  const [photo, setPhoto] = useState(null);
 
   const daySlots = useMemo(() => draft.filter((x) => x.weekday === day).sort((a, b) => minutesOf(a.start) - minutesOf(b.start)), [draft, day]);
   const name = (id) => subjectLabel(state.subjects.find((x) => x.id === id));
@@ -86,30 +88,45 @@ export default function TimetableEdit() {
   }
 
   async function fromPhoto(source) {
-    const asset = await pickPhoto(source);
-    if (!asset) {
+    const src = await pickSource(source);
+    if (!src) {
       setPhoto(null);
       return;
     }
-    if (asset.error) {
+    if (src.error) {
       setPhoto(null);
-      Alert.alert('Camera', asset.error);
+      Alert.alert('Timetable', src.error);
       return;
     }
-    setPhoto('reading');
-    const res = await readPhoto(asset);
+    setPhoto({ step: 'reading', progress: { step: 'read', days: {} } });
+    const res = await readTimetable(src, (progress) => setPhoto({ step: 'reading', progress }));
     if (!res.ok) {
       setPhoto(null);
-      Alert.alert('Could not read the photo', res.error);
+      Alert.alert('Could not read the timetable', res.error);
       return;
     }
     const batches = batchesIn(res.lectures);
-    if (batches.length) setPhoto({ lectures: res.lectures, batches });
-    else showPlan(res.lectures);
+    if (batches.length) setPhoto({ step: 'batch', res, batches });
+    else afterBatch(res, null);
   }
 
-  function showPlan(lectures) {
-    setPhoto({ lectures, plan: planDraft(lectures, state.subjects) });
+  // Keeps only the chosen batch, then asks the remaining questions (if any), one at a time.
+  function afterBatch(res, batch) {
+    const lectures = forBatch(res.lectures, batch);
+    const doubts = doubtsForBatch(res.doubts, batch);
+    if (doubts.length) setPhoto({ step: 'doubts', res, lectures, doubts, i: 0 });
+    else showPlan(res, lectures);
+  }
+
+  function answer(choice) {
+    const { res, doubts, i } = photo;
+    const lectures = choice === undefined ? photo.lectures : applyAnswer(photo.lectures, doubts[i], choice);
+    if (i + 1 < doubts.length) setPhoto({ ...photo, lectures, i: i + 1 });
+    else showPlan(res, lectures);
+  }
+
+  function showPlan(res, lectures) {
+    setPhoto({ step: 'result', res, lectures, plan: planDraft(lectures, state.subjects) });
   }
 
   async function usePhoto() {
@@ -176,8 +193,8 @@ export default function TimetableEdit() {
         >
           <Feather name="camera" size={20} color={C.green} />
           <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: F.semibold, fontSize: 15, color: C.ink }}>Fill from a timetable photo</Text>
-            <Text style={[s.sub, { fontSize: 12 }]}>AI reads it, then you check each day</Text>
+            <Text style={{ fontFamily: F.semibold, fontSize: 15, color: C.ink }}>Fill from timetable PDF or photo</Text>
+            <Text style={[s.sub, { fontSize: 12 }]}>AI reads it and checks every day</Text>
           </View>
           <Feather name="chevron-right" size={18} color={C.faint} />
         </Pressable>
@@ -240,34 +257,37 @@ export default function TimetableEdit() {
       ) : null}
 
       {photo === 'choose' ? (
-        <Sheet visible onClose={() => setPhoto(null)} title="Timetable photo" subtitle="Take a clear, straight photo of the whole timetable.">
-          <Button title="Take a photo" onPress={() => fromPhoto('camera')} />
-          <Button title="Choose from gallery" kind="soft" onPress={() => fromPhoto('gallery')} />
-          <Text style={[s.sub, { fontSize: 12 }]}>{"The photo is sent online to Google's AI to be read. Nothing else leaves your phone."}</Text>
+        <Sheet visible onClose={() => setPhoto(null)} title="Timetable photo or PDF" subtitle="The PDF from your college is best. For a photo or screenshot, crop it to just the table.">
+          <Button title="Choose the timetable PDF" onPress={() => fromPhoto('pdf')} />
+          <Button title="Choose a photo or screenshot" kind="soft" onPress={() => fromPhoto('gallery')} />
+          <Button title="Take a photo" kind="soft" onPress={() => fromPhoto('camera')} />
+          <Text style={[s.sub, { fontSize: 12 }]}>{"It is sent online to Google's AI to be read. Nothing else leaves your phone."}</Text>
         </Sheet>
       ) : null}
 
-      {photo === 'reading' ? (
-        <Sheet visible onClose={() => {}} title="Reading your timetable…" subtitle="This can take up to a minute. Keep the app open.">
-          <ActivityIndicator color={C.green} size="large" style={{ marginVertical: 20 }} />
-        </Sheet>
-      ) : null}
+      {photo && photo.step === 'reading' ? <ReadingSheet progress={photo.progress} /> : null}
 
-      {photo && photo.batches ? (
+      {photo && photo.step === 'batch' ? (
         <Sheet visible onClose={() => setPhoto(null)} title="Which batch are you in?" subtitle={`Some labs or periods are batch-wise (${photo.batches.join(', ')}). Only your batch's periods will be added.`}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {photo.batches.map((b) => (
-              <Button key={b} title={b} kind="soft" style={{ minWidth: 72 }} onPress={() => showPlan(forBatch(photo.lectures, b))} />
+              <Button key={b} title={b} kind="soft" style={{ minWidth: 72 }} onPress={() => afterBatch(photo.res, b)} />
             ))}
           </View>
-          <Button title="Keep every batch" kind="soft" onPress={() => showPlan(photo.lectures)} />
+          <Button title="Keep every batch" kind="soft" onPress={() => afterBatch(photo.res, null)} />
         </Sheet>
       ) : null}
 
-      {photo && photo.plan ? (
+      {photo && photo.step === 'doubts' ? (
+        <DoubtSheet doubt={photo.doubts[photo.i]} n={photo.i + 1} total={photo.doubts.length} onAnswer={answer} onCancel={() => setPhoto(null)} />
+      ) : null}
+
+      {photo && photo.step === 'result' ? (
         <PhotoResult
           lectures={photo.lectures}
           plan={photo.plan}
+          missing={photo.res.missing}
+          unchecked={photo.res.unchecked}
           hadLectures={draft.length > 0}
           onCancel={() => setPhoto(null)}
           onUse={usePhoto}
@@ -316,7 +336,7 @@ function WhenSheet({ onClose, onSave, semStart, today }) {
   );
 }
 
-function PhotoResult({ lectures, plan, hadLectures, onCancel, onUse }) {
+function PhotoResult({ lectures, plan, missing = [], unchecked = [], hadLectures, onCancel, onUse }) {
   const [busy, setBusy] = useState(false);
   const days = [1, 2, 3, 4, 5, 6].map((d) => ({ d, n: lectures.filter((l) => l.day === d).length })).filter((x) => x.n);
   const subjects = new Set(lectures.map((l) => subjectKey(l.subject, l.faculty || ''))).size;
@@ -325,9 +345,17 @@ function PhotoResult({ lectures, plan, hadLectures, onCancel, onUse }) {
       {plan.newSubjects.length ? (
         <Text style={[s.sub, { fontSize: 13 }]}>New subjects: {plan.newSubjects.map(subjectLabel).join(', ')}</Text>
       ) : null}
+      {missing.length ? (
+        <Text style={{ fontFamily: F.medium, fontSize: 13, color: C.orangeText }}>
+          On the subject list but not found in the week: {missing.join(', ')}. Add them by hand if they have lectures.
+        </Text>
+      ) : null}
+      {unchecked.length ? (
+        <Text style={[s.sub, { fontSize: 13 }]}>Could not double-check {unchecked.map((d) => WEEKDAY_SHORT[d]).join(', ')} (the AI was busy). Look at {unchecked.length === 1 ? 'that day' : 'those days'} closely.</Text>
+      ) : null}
       <View style={{ padding: 12, borderRadius: 12, backgroundColor: C.orangeSoft }}>
         <Text style={{ fontFamily: F.regular, fontSize: 13, color: C.orangeText }}>
-          {hadLectures ? 'This replaces the lectures in this editor. ' : ''}The AI can make mistakes, so check every day before you save.
+          {hadLectures ? 'This replaces the lectures in this editor. ' : ''}Every day was read and then checked again. Still, have a quick look at each day before you save.
         </Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
@@ -346,6 +374,58 @@ function PhotoResult({ lectures, plan, hadLectures, onCancel, onUse }) {
           }}
         />
       </View>
+    </Sheet>
+  );
+}
+
+const lectureLabel = (l) => (l ? `${l.subject}${l.faculty ? ` · ${l.faculty}` : ''}` : 'No class');
+
+function ReadingSheet({ progress }) {
+  const days = Object.entries(progress.days || {});
+  const row = (label, status) => (
+    <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28 }}>
+      {status === 'busy' ? <ActivityIndicator color={C.green} size="small" /> : null}
+      {status === 'done' ? <Feather name="check-circle" size={18} color={C.green} /> : null}
+      {status === 'waiting' ? <Feather name="circle" size={18} color={C.faint} /> : null}
+      {status === 'skipped' ? <Feather name="alert-circle" size={18} color={C.orangeText} /> : null}
+      <Text style={{ fontFamily: F.medium, fontSize: 14, color: status === 'waiting' ? C.muted : C.ink }}>{label}</Text>
+    </View>
+  );
+  return (
+    <Sheet visible onClose={() => {}} title="Reading your timetable…" subtitle="First the AI reads it, then it checks every day again, cell by cell. This takes 1–2 minutes. Keep the app open.">
+      <View style={{ gap: 6, marginVertical: 6 }}>
+        {row('Reading the whole timetable', progress.step === 'read' ? 'busy' : 'done')}
+        {days.map(([d, st]) =>
+          row(
+            `Checking ${WEEKDAY_SHORT[d]}${st === 'skipped' ? ' (could not check)' : ''}`,
+            st === 'checking' ? 'busy' : st === 'done' ? 'done' : st === 'skipped' ? 'skipped' : 'waiting',
+          ),
+        )}
+      </View>
+    </Sheet>
+  );
+}
+
+function DoubtSheet({ doubt, n, total, onAnswer, onCancel }) {
+  return (
+    <Sheet
+      visible
+      onClose={onCancel}
+      title={`${WEEKDAY_SHORT[doubt.day]} ${doubt.start}–${doubt.end}`}
+      subtitle={`${total > 1 ? `Question ${n} of ${total}. ` : ''}${doubt.note || 'The AI was not sure about this period. Which is right?'}`}
+    >
+      {doubt.options.map((o, k) => (
+        <Pressable
+          key={k}
+          onPress={() => onAnswer(o)}
+          accessibilityRole="button"
+          style={{ padding: 14, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, gap: 2 }}
+        >
+          <Text style={{ fontFamily: F.semibold, fontSize: 15, color: C.ink }}>{lectureLabel(o)}</Text>
+          {o ? <Text style={[s.sub, { fontSize: 12 }]}>{`${o.start}–${o.end}${o.kind === 'lab' ? ' · lab' : ''}`}</Text> : null}
+        </Pressable>
+      ))}
+      <Button title="Not sure, keep as read" kind="soft" onPress={() => onAnswer(undefined)} />
     </Sheet>
   );
 }

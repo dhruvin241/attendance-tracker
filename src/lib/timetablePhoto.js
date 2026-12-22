@@ -9,7 +9,7 @@ import { subjectKey } from './subjects.js';
 
 const MAX_LECTURES = 150;
 const MAX_NAME = LIMITS.nameLength;
-// ---- cleaning: same code as in server/timetable-reader/worker.js (a test checks they match) ----
+// ---- cleaning: same code in src/lib/timetablePhoto.js and worker.js (a test checks they match) ----
 const DAY_NUM = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const SKIP = /^(break|short break|lunch|lunch break|recess|free|free period|library|-+|—|nil|na|n\/a)$/i;
 const LAB_WORD = /\b(lab|labs|laboratory|practical|practicals|prac)\b/i;
@@ -36,7 +36,7 @@ export function toMinutes(v) {
 }
 
 const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-const code = (v) => (typeof v === 'string' ? v : '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export const code = (v) => (typeof v === 'string' ? v : '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export function cleanName(v) {
   if (typeof v !== 'string') return '';
@@ -47,24 +47,50 @@ export function cleanName(v) {
     .slice(0, MAX_NAME);
 }
 
-/** The timetable's faculty key: short code -> full name. */
-export function facultyMap(list) {
-  const map = new Map();
-  if (!Array.isArray(list)) return map;
+/** Faculty list printed on the timetable: [{ short, full }]. */
+export function cleanFacultyKey(list) {
+  const out = [];
+  const seen = new Set();
+  if (!Array.isArray(list)) return out;
   for (const row of list.slice(0, 100)) {
     if (!row || typeof row !== 'object') continue;
-    const k = code(row.short);
+    const short = cleanName(row.short).slice(0, 12);
     const full = cleanName(row.full);
-    if (k && full && !map.has(k)) map.set(k, full);
+    if (!code(short) || !full || seen.has(code(short))) continue;
+    seen.add(code(short));
+    out.push({ short, full });
   }
-  return map;
+  return out;
 }
 
-/** One faculty: full name from the key if it has one. More than one (like "AB/CD") gives "". */
-export function resolveFaculty(v, map) {
-  const f = cleanName(v);
-  if (!f || /[\/,&+]|\band\b/i.test(f)) return '';
-  return (map && map.get(code(f))) || f;
+/** Subject list printed on the timetable: [{ code, name }]. */
+export function cleanSubjectKey(list) {
+  const out = [];
+  const seen = new Set();
+  if (!Array.isArray(list)) return out;
+  for (const row of list.slice(0, 100)) {
+    if (!row || typeof row !== 'object') continue;
+    const c = cleanName(row.code).slice(0, 20);
+    const name = cleanName(row.name);
+    if (!code(c) || !name || seen.has(code(c))) continue;
+    seen.add(code(c));
+    out.push({ code: c, name });
+  }
+  return out;
+}
+
+export function keyMaps(facultyKey, subjectKey) {
+  return {
+    faculty: new Map(facultyKey.map((f) => [code(f.short), f.full])),
+    subject: new Map(subjectKey.map((s) => [code(s.code), s.name])),
+  };
+}
+
+/** "RS/KP", "RS, KP", "RS & KP" -> ["RS", "KP"]. */
+export function splitCodes(v) {
+  const t = cleanName(v);
+  if (!t) return [];
+  return t.split(/\s*(?:[\/,&+]|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean).slice(0, 6);
 }
 
 /** "B1", "Batch A"... "" when the period is for the whole class. */
@@ -74,40 +100,96 @@ export function cleanBatch(v) {
 }
 
 /**
- * Checks an answer and returns
- * { isTimetable, lectures: [{ day, start, end, subject, faculty, kind: 'lecture' | 'lab', batch }] }.
- * A lab never has a faculty (both faculties take it), and its name always says "Lab",
+ * One period. Keeps the codes as written (subjectCode, facultyCode) next to the
+ * full names, so the app can check them against the timetable's own lists.
+ * A lab never has a faculty (both faculties take it) and its name always says "Lab",
  * so it stays a separate subject from the theory lectures.
  */
+export function cleanLecture(item, maps, forceDay) {
+  if (!item || typeof item !== 'object') return null;
+  const day = forceDay || dayNumber(item.day);
+  const s = toMinutes(item.start);
+  const e = toMinutes(item.end);
+  const subjectCode = cleanName(item.subjectCode).slice(0, 20);
+  let subject = cleanName(item.subject);
+  const named = maps.subject.get(code(subject)) || maps.subject.get(code(subjectCode));
+  if (named && (!subject || maps.subject.has(code(subject)))) subject = named;
+  if (!day || s == null || e == null || !subject || SKIP.test(subject)) return null;
+  if (e <= s || e - s > 6 * 60 || s < 6 * 60 || e > 22 * 60) return null;
+  const lab = item.kind === 'lab' || LAB_WORD.test(subject) || LAB_WORD.test(subjectCode);
+  if (lab && !LAB_WORD.test(subject)) subject = cleanName(`${subject} Lab`);
+  const given = cleanName(item.facultyCode);
+  const codes = splitCodes(given || item.faculty);
+  const one = codes.length === 1 ? codes[0].slice(0, 12) : '';
+  const fromKey = one ? maps.faculty.get(code(one)) : '';
+  const faculty = lab || !one ? '' : fromKey || (given ? cleanName(item.faculty) || one : one);
+  return {
+    day, start: hhmm(s), end: hhmm(e), subject, subjectCode,
+    faculty, facultyCode: lab ? '' : one,
+    kind: lab ? 'lab' : 'lecture',
+    batch: cleanBatch(item.batch),
+  };
+}
+
+function sortLectures(list) {
+  return list.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start) || a.batch.localeCompare(b.batch));
+}
+
+/** Checks a whole-timetable answer. */
 export function cleanResult(obj) {
-  const out = { isTimetable: false, lectures: [] };
+  const out = { isTimetable: false, facultyKey: [], subjectKey: [], lectures: [] };
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.lectures)) return out;
-  const key = facultyMap(obj.facultyKey);
+  out.facultyKey = cleanFacultyKey(obj.facultyKey);
+  out.subjectKey = cleanSubjectKey(obj.subjectKey);
+  const maps = keyMaps(out.facultyKey, out.subjectKey);
   const seen = new Set();
   for (const item of obj.lectures.slice(0, MAX_LECTURES * 2)) {
-    if (!item || typeof item !== 'object') continue;
-    const day = dayNumber(item.day);
-    const s = toMinutes(item.start);
-    const e = toMinutes(item.end);
-    let subject = cleanName(item.subject);
-    if (!day || s == null || e == null || !subject || SKIP.test(subject)) continue;
-    if (e <= s || e - s > 6 * 60 || s < 6 * 60 || e > 22 * 60) continue;
-    const lab = item.kind === 'lab' || LAB_WORD.test(subject);
-    if (lab && !LAB_WORD.test(subject)) subject = cleanName(`${subject} Lab`);
-    const batch = cleanBatch(item.batch);
-    const seenKey = `${day}|${s}|${e}|${code(batch)}`;
-    if (seen.has(seenKey)) continue;
-    seen.add(seenKey);
-    out.lectures.push({
-      day, start: hhmm(s), end: hhmm(e), subject,
-      faculty: lab ? '' : resolveFaculty(item.faculty, key),
-      kind: lab ? 'lab' : 'lecture',
-      batch,
-    });
+    const l = cleanLecture(item, maps);
+    if (!l) continue;
+    const k = `${l.day}|${l.start}|${l.end}|${code(l.batch)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.lectures.push(l);
     if (out.lectures.length >= MAX_LECTURES) break;
   }
-  out.lectures.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start) || a.batch.localeCompare(b.batch));
+  sortLectures(out.lectures);
   out.isTimetable = out.lectures.length > 0;
+  return out;
+}
+
+/** Checks one day's answer: { lectures, doubts: [{ start, end, note, options: [lecture | null] }] }. */
+export function cleanDayCheck(obj, day, facultyKey, subjectKey) {
+  const out = { lectures: [], doubts: [] };
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.lectures)) return out;
+  const maps = keyMaps(cleanFacultyKey(facultyKey), cleanSubjectKey(subjectKey));
+  const seen = new Set();
+  for (const item of obj.lectures.slice(0, 40)) {
+    const l = cleanLecture(item, maps, day);
+    if (!l) continue;
+    const k = `${l.start}|${l.end}|${code(l.batch)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.lectures.push(l);
+  }
+  sortLectures(out.lectures);
+  for (const d of (Array.isArray(obj.doubts) ? obj.doubts : []).slice(0, 3)) {
+    if (!d || typeof d !== 'object' || !Array.isArray(d.options)) continue;
+    const s = toMinutes(d.start);
+    const e = toMinutes(d.end);
+    if (s == null || e == null || e <= s) continue;
+    const options = [];
+    const keys = new Set();
+    for (const o of d.options.slice(0, 4)) {
+      const free = !o || o === 'free' || (typeof o === 'object' && o.free === true);
+      const l = free ? null : cleanLecture({ start: hhmm(s), end: hhmm(e), ...o }, maps, day);
+      const k = l ? `${l.subject}|${l.faculty}|${l.start}|${l.end}` : 'free';
+      if ((!free && !l) || keys.has(k)) continue;
+      keys.add(k);
+      options.push(l);
+    }
+    if (options.length < 2) continue;
+    out.doubts.push({ day, start: hhmm(s), end: hhmm(e), note: cleanName(d.note).slice(0, 120), options });
+  }
   return out;
 }
 // ---- end of shared cleaning ----
