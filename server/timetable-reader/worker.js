@@ -20,7 +20,7 @@ const MODELS = [
   'gemini-3.1-flash-lite',
 ];
 const TRY_NEXT = [403, 404, 408, 429, 500, 502, 503, 504];
-const PER_MODEL_MS = 55_000;
+const PER_MODEL_MS = 40_000;
 const TOTAL_MS = 110_000; // the app waits 150 s
 const MAX_BODY_CHARS = 6_000_000; // about a 4.5 MB photo after base64
 const MIN_IMAGE_CHARS = 1_000;
@@ -105,15 +105,9 @@ async function askGemini(env, image, mime) {
     if (left < 8_000) break;
     let res;
     try {
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: image } }] }],
-          generationConfig: { response_mime_type: 'application/json', temperature: 0 },
-        }),
-        signal: AbortSignal.timeout(Math.min(PER_MODEL_MS, left)),
-      });
+      res = await callModel(env, model, image, mime, true, left);
+      // Model doesn't accept the "think less" setting: ask once more without it.
+      if (res.status === 400) res = await callModel(env, model, image, mime, false, deadline - Date.now());
     } catch (e) {
       console.log('gemini timeout or network error', model, String(e).slice(0, 120));
       lastStatus = 504;
@@ -143,6 +137,29 @@ async function askGemini(env, image, mime) {
   const err = new Error('gemini ' + lastStatus);
   err.status = lastStatus;
   throw err;
+}
+
+// Reading a timetable needs sharp eyes, not long thinking. Thinking-heavy models
+// can take over a minute, so they are asked to think less.
+function thinking(model) {
+  if (/^gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 512 };
+  return null;
+}
+
+function callModel(env, model, image, mime, fast, left) {
+  const generationConfig = { response_mime_type: 'application/json', temperature: 0 };
+  const t = fast ? thinking(model) : null;
+  if (t) generationConfig.thinkingConfig = t;
+  return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: image } }] }],
+      generationConfig,
+    }),
+    signal: AbortSignal.timeout(Math.max(1_000, Math.min(PER_MODEL_MS, left))),
+  });
 }
 
 export function extractJson(text) {

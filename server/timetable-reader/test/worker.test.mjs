@@ -117,7 +117,7 @@ test('bad key stops without trying other models', async () => {
   const calls = mockGemini('', 400);
   const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
   assert.equal(r.status, 502);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2); // once with the think-less setting, once without; no other models
 });
 
 test('an empty or broken answer tries the next model', async () => {
@@ -169,4 +169,19 @@ test('faculty initials become full names from the key; labs and batches', () => 
     ['UNIX Practical', '', 'lab', 'B2'],
     ['Cloud', 'XY', 'lecture', ''],
   ]);
+});
+
+test('newest models are asked to think less; a model that refuses that is asked again without it', async () => {
+  const bodies = [];
+  globalThis.fetch = async (url, init) => {
+    const b = JSON.parse(init.body);
+    bodies.push({ url, thinking: b.generationConfig.thinkingConfig || null });
+    if (bodies.length === 1) return new Response('{"error":"bad thinking config"}', { status: 400 });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"lectures":[{"day":"Mon","start":"9:00","end":"10:00","subject":"Java"}]}' }] } }] }), { status: 200 });
+  };
+  const r = await worker.fetch(req({ image: IMG, mime: 'image/jpeg' }), env);
+  assert.equal(r.status, 200);
+  assert.deepEqual(bodies[0].thinking, { thinkingLevel: 'low' });
+  assert.equal(bodies[1].thinking, null);
+  assert.equal(bodies[0].url, bodies[1].url);
 });
