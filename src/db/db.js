@@ -3,7 +3,7 @@
 // change what a query does. execAsync is used only for fixed schema text.
 
 export const DB_NAME = 'attendance.db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 /** Creates or upgrades the tables. Called once when the app opens. */
 export async function migrate(db) {
@@ -23,6 +23,10 @@ export async function migrate(db) {
       CREATE INDEX IF NOT EXISTS idx_slots_version ON slots(version_id);
       CREATE INDEX IF NOT EXISTS idx_daylec_date ON day_lectures(date);
     `);
+  }
+  if (current < 2) {
+    // Version 2: a subject can have a faculty name.
+    await db.execAsync('ALTER TABLE subjects ADD COLUMN faculty TEXT');
   }
   await db.execAsync(`PRAGMA user_version = ${DB_VERSION}`);
 }
@@ -48,7 +52,9 @@ export async function loadAll(db) {
       }
     }
   }
-  const subjects = await db.getAllAsync('SELECT id, name FROM subjects ORDER BY rowid');
+  const subjects = (await db.getAllAsync('SELECT id, name, faculty FROM subjects ORDER BY rowid')).map((x) => ({
+    id: x.id, name: x.name, faculty: x.faculty || '',
+  }));
   const versions = (await db.getAllAsync('SELECT * FROM versions')).map((v) => ({
     id: v.id, kind: v.kind, from: v.from_date, to: v.to_date, createdAt: v.created_at,
   }));
@@ -71,7 +77,7 @@ export async function saveSettings(db, partial) {
 }
 
 export async function upsertSubject(db, s) {
-  await db.runAsync('INSERT OR REPLACE INTO subjects (id, name) VALUES (?, ?)', [s.id, s.name]);
+  await db.runAsync('INSERT OR REPLACE INTO subjects (id, name, faculty) VALUES (?, ?, ?)', [s.id, s.name, s.faculty || null]);
 }
 
 export async function deleteSubject(db, id) {

@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { subjectKey, subjectLabel } from '../lib/subjects';
 import { useStore } from '../store';
 import { Button, C, F, Field, Screen, Sheet, pickDate, s } from '../ui';
 import { activeVersion } from '../lib/attendance';
@@ -31,7 +32,7 @@ export default function TimetableEdit() {
   const [photo, setPhoto] = useState(null); // null | 'choose' | 'reading' | { lectures }
 
   const daySlots = useMemo(() => draft.filter((x) => x.weekday === day).sort((a, b) => minutesOf(a.start) - minutesOf(b.start)), [draft, day]);
-  const name = (id) => state.subjects.find((x) => x.id === id)?.name || 'Unknown';
+  const name = (id) => subjectLabel(state.subjects.find((x) => x.id === id));
   const editingSlot = editing && editing !== 'new' ? draft.find((x) => x._k === editing) : null;
 
   function close() {
@@ -108,7 +109,7 @@ export default function TimetableEdit() {
   async function usePhoto() {
     const { plan } = photo;
     const ids = [];
-    for (const n of plan.newNames) ids.push((await store.addSubject(n)).id);
+    for (const n of plan.newSubjects) ids.push((await store.addSubject(n.name, n.faculty)).id);
     const slots = plan.slots.map((x) => ({
       weekday: x.weekday,
       start: x.start,
@@ -301,11 +302,11 @@ function WhenSheet({ onClose, onSave, semStart, today }) {
 function PhotoResult({ lectures, plan, hadLectures, onCancel, onUse }) {
   const [busy, setBusy] = useState(false);
   const days = [1, 2, 3, 4, 5, 6].map((d) => ({ d, n: lectures.filter((l) => l.day === d).length })).filter((x) => x.n);
-  const subjects = new Set(lectures.map((l) => l.subject.toLowerCase())).size;
+  const subjects = new Set(lectures.map((l) => subjectKey(l.subject, l.faculty || ''))).size;
   return (
     <Sheet visible onClose={onCancel} title={`Found ${lectures.length} ${lectures.length === 1 ? 'lecture' : 'lectures'}`} subtitle={`${subjects} ${subjects === 1 ? 'subject' : 'subjects'} · ${days.map((x) => `${WEEKDAY_SHORT[x.d]} ${x.n}`).join(' · ')}`}>
-      {plan.newNames.length ? (
-        <Text style={[s.sub, { fontSize: 13 }]}>New subjects: {plan.newNames.join(', ')}</Text>
+      {plan.newSubjects.length ? (
+        <Text style={[s.sub, { fontSize: 13 }]}>New subjects: {plan.newSubjects.map(subjectLabel).join(', ')}</Text>
       ) : null}
       <View style={{ padding: 12, borderRadius: 12, backgroundColor: C.orangeSoft }}>
         <Text style={{ fontFamily: F.regular, fontSize: 13, color: C.orangeText }}>

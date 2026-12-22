@@ -250,9 +250,9 @@ test('photo answer is cleaned again in the app', () => {
     null,
   ] });
   assert.deepEqual(r.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java' },
-    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab' },
-    { day: 3, start: '15:00', end: '16:00', subject: 'Night' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '' },
+    { day: 2, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '' },
+    { day: 3, start: '15:00', end: '16:00', subject: 'Night', faculty: '' },
   ]);
   assert.deepEqual(P.cleanResult('nonsense'), { isTimetable: false, lectures: [] });
   assert.deepEqual(P.cleanResult({ lectures: 'x' }), { isTimetable: false, lectures: [] });
@@ -267,7 +267,7 @@ test('photo lectures match existing subjects and create new ones once', () => {
     ],
     [{ id: 'j', name: 'Advanced Java' }],
   );
-  assert.deepEqual(plan.newNames, ['DBMS Lab']);
+  assert.deepEqual(plan.newSubjects, [{ name: 'DBMS Lab', faculty: '' }]);
   assert.equal(plan.slots[0].subjectId, 'j');
   assert.equal(plan.slots[1].newIndex, 0);
   assert.equal(plan.slots[2].newIndex, 0);
@@ -284,4 +284,61 @@ test('Saturday lectures in the timetable make every Saturday a college day', () 
   assert.equal(A.dayInfo(st, '2026-12-20').type, 'weekend'); // Sunday stays off
   st.days.push({ date: '2026-12-19', type: 'holiday' });
   assert.equal(A.lecturesForDate(st, '2026-12-19').length, 0);
+});
+
+import * as S from '../src/lib/subjects.js';
+
+test('two faculties of one subject are separate subjects with their own %', () => {
+  const subjects = [
+    { id: 'ja', name: 'Adv. Java', faculty: 'Prof A' },
+    { id: 'jb', name: 'Adv. Java', faculty: 'Prof B' },
+    { id: 'lab', name: 'Java Lab', faculty: '' },
+  ];
+  assert.equal(S.subjectLabel(subjects[0]), 'Adv. Java · Prof A');
+  assert.equal(S.subjectLabel(subjects[2]), 'Java Lab');
+  assert.equal(S.findSame(subjects, 'adv java', 'prof. a')?.id, 'ja');
+  assert.equal(S.findSame(subjects, 'Adv. Java', 'Prof C'), null);
+  assert.equal(S.findSame(subjects, 'Adv. Java', 'Prof A', 'ja'), null);
+  // Swap list: the other faculty of the same subject comes first
+  assert.deepEqual(S.swapOrder(subjects, 'ja').map((x) => x.id), ['jb', 'lab']);
+
+  // Monday: Prof A at 9, Prof B at 10. Attended A, missed B.
+  const state = {
+    settings: { semStart: '2026-12-07', semEnd: '2027-04-30', minPercent: 75 },
+    subjects,
+    versions: [{ id: 'v', kind: 'permanent', from: '2026-12-07', to: null, createdAt: 1 }],
+    slots: [
+      { id: 's1', versionId: 'v', weekday: 1, start: '09:00', end: '10:00', subjectId: 'ja', hours: 1 },
+      { id: 's2', versionId: 'v', weekday: 1, start: '10:00', end: '11:00', subjectId: 'jb', hours: 1 },
+    ],
+    days: [], dayLectures: [], marks: [],
+  };
+  const lec = A.lecturesForDate(state, '2026-12-07');
+  state.marks = [
+    { date: '2026-12-07', key: lec[0].key, status: 'present', taughtAs: null },
+    { date: '2026-12-07', key: lec[1].key, status: 'absent', taughtAs: null },
+  ];
+  const st = A.computeStats(state, '2026-12-07', '2026-12-07', new Date('2026-12-07T18:00:00'));
+  assert.equal(st.bySubject.ja.attended, 1);
+  assert.equal(st.bySubject.jb.attended, 0);
+  assert.equal(st.bySubject.jb.total, 1);
+
+  // Prof B took Prof A's lecture: it counts under Prof B
+  state.marks[0] = { ...state.marks[0], taughtAs: 'jb' };
+  const st2 = A.computeStats(state, '2026-12-07', '2026-12-07', new Date('2026-12-07T18:00:00'));
+  assert.equal(st2.bySubject.jb.attended, 1);
+  assert.equal(st2.bySubject.jb.total, 2);
+  assert.equal(st2.bySubject.ja?.total || 0, 0);
+});
+
+test('photo reader keeps one faculty and drops shared ones', () => {
+  const r = P.cleanResult({ lectures: [
+    { day: 'Mon', start: '09:00', end: '10:00', subject: 'Adv Java', faculty: 'RS' },
+    { day: 'Mon', start: '10:00', end: '11:00', subject: 'Adv Java', faculty: 'KP' },
+    { day: 'Tue', start: '09:00', end: '11:00', subject: 'Java Lab', faculty: 'RS/KP' },
+  ] });
+  assert.deepEqual(r.lectures.map((l) => l.faculty), ['RS', 'KP', '']);
+  const plan = P.planDraft(r.lectures, [{ id: 'x', name: 'Adv. Java', faculty: 'rs' }]);
+  assert.equal(plan.slots[0].subjectId, 'x');
+  assert.deepEqual(plan.newSubjects, [{ name: 'Adv Java', faculty: 'KP' }, { name: 'Java Lab', faculty: '' }]);
 });

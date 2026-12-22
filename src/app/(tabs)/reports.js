@@ -94,7 +94,10 @@ export default function Reports() {
           const p = percent(b.attended, b.total);
           return (
             <View key={sub.id} style={[s.row, { paddingHorizontal: 16, paddingVertical: 11, borderTopWidth: i ? 1 : 0, borderTopColor: '#EEEAE2' }]}>
-              <Text style={{ flex: 1, fontFamily: F.medium, fontSize: 14, color: C.ink }}>{sub.name}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: F.medium, fontSize: 14, color: C.ink }}>{sub.name}</Text>
+                {sub.faculty ? <Text style={[s.sub, { fontSize: 12 }]}>{sub.faculty}</Text> : null}
+              </View>
               <Text style={{ width: 70, textAlign: 'right', fontFamily: F.regular, fontSize: 14, color: C.muted }}>{b.attended} / {b.total}</Text>
               <Text style={{ width: 64, textAlign: 'right', fontFamily: F.semibold, fontSize: 14, color: p === null ? C.faint : p >= min ? C.green : C.orange }}>
                 {p === null ? '—' : `${p.toFixed(1)}%`}

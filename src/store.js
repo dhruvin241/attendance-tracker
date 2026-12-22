@@ -40,16 +40,16 @@ export function StoreProvider({ children }) {
       update((s) => ({ ...s, settings: { ...s.settings, ...partial } }));
     },
 
-    async addSubject(name) {
-      const sub = { id: newId(), name };
+    async addSubject(name, faculty = '') {
+      const sub = { id: newId(), name, faculty };
       await DB.upsertSubject(db, sub);
       update((s) => ({ ...s, subjects: [...s.subjects, sub] }));
       return sub;
     },
 
-    async renameSubject(id, name) {
-      await DB.upsertSubject(db, { id, name });
-      update((s) => ({ ...s, subjects: s.subjects.map((x) => (x.id === id ? { ...x, name } : x)) }));
+    async renameSubject(id, name, faculty = '') {
+      await DB.upsertSubject(db, { id, name, faculty });
+      update((s) => ({ ...s, subjects: s.subjects.map((x) => (x.id === id ? { ...x, name, faculty } : x)) }));
     },
 
     /** Deletes a subject only if nothing uses it. Returns false if it is in use. */

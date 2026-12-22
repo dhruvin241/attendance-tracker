@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { subjectLabel } from '../../lib/subjects';
 import { useStore } from '../../store';
 import { Button, C, F, Row, Screen, s } from '../../ui';
 import { activeVersion } from '../../lib/attendance';
@@ -17,7 +18,7 @@ export default function Timetable() {
     () => (version ? state.slots.filter((x) => x.versionId === version.id && x.weekday === day).sort((a, b) => (a.start < b.start ? -1 : 1)) : []),
     [state.slots, version, day],
   );
-  const name = (id) => state.subjects.find((x) => x.id === id)?.name || 'Unknown';
+  const name = (id) => subjectLabel(state.subjects.find((x) => x.id === id));
   const weekCount = version ? state.slots.filter((x) => x.versionId === version.id).length : 0;
   const weekHours = version ? state.slots.filter((x) => x.versionId === version.id).reduce((a, x) => a + x.hours, 0) : 0;
   const versions = [...state.versions].sort((a, b) => (a.from < b.from ? 1 : -1));

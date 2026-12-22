@@ -28,8 +28,8 @@ test('good photo returns cleaned lectures and key stays server-side', async () =
   assert.equal(res.status, 200);
   const out = await res.json();
   assert.deepEqual(out.lectures, [
-    { day: 1, start: '09:00', end: '10:00', subject: 'Java' },
-    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab' },
+    { day: 1, start: '09:00', end: '10:00', subject: 'Java', faculty: '' },
+    { day: 1, start: '13:30', end: '15:30', subject: 'DBMS Lab', faculty: '' },
   ]);
   assert.equal(calls[0].init.headers['x-goog-api-key'], 'secret-key');
   assert.ok(!JSON.stringify(out).includes('secret-key'));

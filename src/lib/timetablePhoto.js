@@ -5,6 +5,7 @@
 
 import { hoursBetween } from './dates.js';
 import { LIMITS } from './limits.js';
+import { subjectKey } from './subjects.js';
 
 const MAX_LECTURES = 150;
 const DAY_NUM = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
@@ -42,7 +43,14 @@ export function cleanName(v) {
     .slice(0, LIMITS.nameLength);
 }
 
-/** Checks an answer and returns { isTimetable, lectures: [{ day, start, end, subject }] }. */
+/** One faculty's short name. More than one (like "AB/CD" for a shared lab) gives "". */
+export function cleanFaculty(v) {
+  const f = cleanName(v);
+  if (!f || /[\/,&+]|\band\b/i.test(f)) return '';
+  return f;
+}
+
+/** Checks an answer and returns { isTimetable, lectures: [{ day, start, end, subject, faculty }] }. */
 export function cleanResult(obj) {
   const out = { isTimetable: false, lectures: [] };
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.lectures)) return out;
@@ -58,7 +66,7 @@ export function cleanResult(obj) {
     const key = `${day}|${s}|${e}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.lectures.push({ day, start: hhmm(s), end: hhmm(e), subject });
+    out.lectures.push({ day, start: hhmm(s), end: hhmm(e), subject, faculty: cleanFaculty(item.faculty) });
     if (out.lectures.length >= MAX_LECTURES) break;
   }
   out.lectures.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
@@ -66,30 +74,28 @@ export function cleanResult(obj) {
   return out;
 }
 
-const norm = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
-
 /**
- * Matches lecture subjects to the student's existing subjects by name.
- * Returns { slots: [{ weekday, start, end, hours, subjectId | newIndex }], newNames }.
+ * Matches lectures to the student's existing subjects by name and faculty.
+ * Returns { slots: [{ weekday, start, end, hours, subjectId | newIndex }], newSubjects: [{ name, faculty }] }.
  */
 export function planDraft(lectures, subjects) {
-  const known = new Map(subjects.map((s) => [norm(s.name), s.id]));
+  const known = new Map(subjects.map((s) => [subjectKey(s.name, s.faculty), s.id]));
   const newIndex = new Map();
-  const newNames = [];
+  const newSubjects = [];
   const slots = [];
   for (const l of lectures) {
-    const k = norm(l.subject) || l.subject;
+    const k = subjectKey(l.subject, l.faculty || '');
     const slot = { weekday: l.day, start: l.start, end: l.end, hours: hoursBetween(l.start, l.end) };
     if (known.has(k)) slot.subjectId = known.get(k);
     else {
       if (!newIndex.has(k)) {
-        if (subjects.length + newNames.length >= LIMITS.subjects) continue;
-        newIndex.set(k, newNames.length);
-        newNames.push(l.subject);
+        if (subjects.length + newSubjects.length >= LIMITS.subjects) continue;
+        newIndex.set(k, newSubjects.length);
+        newSubjects.push({ name: l.subject, faculty: l.faculty || '' });
       }
       slot.newIndex = newIndex.get(k);
     }
     slots.push(slot);
   }
-  return { slots, newNames };
+  return { slots, newSubjects };
 }

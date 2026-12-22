@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { subjectLabel, swapOrder } from '../lib/subjects';
 import { useStore } from '../store';
 import { Button, C, Chip, F, Screen, Sheet, s } from '../ui';
 import { dayInfo, isOffDay, lecturesForDate, lectureState, markIndex, pendingDays } from '../lib/attendance';
@@ -18,7 +19,7 @@ export function DayView({ date, isToday, onBack }) {
   const [taughtFor, setTaughtFor] = useState(null); // lecture being changed
   const [daySheet, setDaySheet] = useState(false);
 
-  const subjectName = (id) => state.subjects.find((x) => x.id === id)?.name || 'Unknown subject';
+  const subjectName = (id) => subjectLabel(state.subjects.find((x) => x.id === id));
   const info = dayInfo(state, date);
   const lectures = useMemo(() => lecturesForDate(state, date), [state, date]);
   const marks = useMemo(() => markIndex(state), [state]);
@@ -223,11 +224,11 @@ function TaughtAsSheet({ lec, current, onClose, onPick }) {
   if (!lec) return null;
   const original = state.subjects.find((x) => x.id === lec.subjectId);
   const options = [
-    { id: lec.subjectId, label: `No swap: ${original?.name || 'original subject'}` },
-    ...state.subjects.filter((x) => x.id !== lec.subjectId).map((x) => ({ id: x.id, label: x.name })),
+    { id: lec.subjectId, label: `No swap: ${subjectLabel(original)}` },
+    ...swapOrder(state.subjects, lec.subjectId).map((x) => ({ id: x.id, label: subjectLabel(x) })),
   ];
   const selected = current || lec.subjectId;
-  const selName = state.subjects.find((x) => x.id === selected)?.name;
+  const selName = subjectLabel(state.subjects.find((x) => x.id === selected));
   return (
     <Sheet visible onClose={onClose} title="Taught as" subtitle={`${lec.start}–${lec.end}. ${lec.hours === 1 ? 'This hour counts' : 'These hours count'} for ${selName}.`}>
       {options.map((o) => {
@@ -346,7 +347,7 @@ export function DaySheet({ date, info, onClose }) {
               {custom.map((l, i) => (
                 <Pressable key={l.id || i} onPress={() => setEditing(i)} accessibilityRole="button" style={{ flexDirection: 'row', gap: 10, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line }}>
                   <Text style={{ fontFamily: F.semibold, fontSize: 13, color: C.ink, width: 92 }}>{l.start}–{l.end}</Text>
-                  <Text style={{ flex: 1, fontFamily: F.medium, fontSize: 14, color: C.ink }}>{state.subjects.find((x) => x.id === l.subjectId)?.name}</Text>
+                  <Text style={{ flex: 1, fontFamily: F.medium, fontSize: 14, color: C.ink }}>{subjectLabel(state.subjects.find((x) => x.id === l.subjectId))}</Text>
                 </Pressable>
               ))}
               <Button title="+ Add lecture" kind="soft" onPress={() => setEditing('new')} />

@@ -87,7 +87,10 @@ export default function Home() {
           return (
             <View key={sub.id} style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 6, borderTopWidth: i ? 1 : 0, borderTopColor: '#EEEAE2' }}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
-                <Text style={{ flex: 1, fontFamily: F.semibold, fontSize: 15, color: C.ink }}>{sub.name}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: F.semibold, fontSize: 15, color: C.ink }}>{sub.name}</Text>
+                  {sub.faculty ? <Text style={[s.sub, { fontSize: 12 }]}>{sub.faculty}</Text> : null}
+                </View>
                 <Text style={{ fontFamily: F.display, fontSize: 18, color }}>{sub.pct === null ? '—' : `${sub.pct.toFixed(1)}%`}</Text>
               </View>
               <Bar pct={sub.pct} min={min} height={6} color={color} />

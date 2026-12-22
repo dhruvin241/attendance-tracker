@@ -7,6 +7,7 @@ import { useStore } from '../store';
 import { Button, C, F, Field, pickTime, s } from '../ui';
 import { hoursBetween, minutesOf } from '../lib/dates';
 import { LIMITS } from '../lib/limits';
+import { findSame, subjectLabel } from '../lib/subjects';
 
 export function cleanName(text) {
   return text.replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim().slice(0, LIMITS.nameLength);
@@ -16,21 +17,26 @@ export function SubjectPicker({ value, onChange }) {
   const { state, addSubject } = useStore();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
+  const [faculty, setFaculty] = useState('');
 
   async function add() {
     const n = cleanName(name);
+    const f = cleanName(faculty);
     if (!n) return;
-    if (state.subjects.some((x) => x.name.toLowerCase() === n.toLowerCase())) {
-      Alert.alert('Already added', `${n} is already in your subjects.`);
+    const same = findSame(state.subjects, n, f);
+    if (same) {
+      onChange(same.id);
+      setName(''); setFaculty(''); setAdding(false);
       return;
     }
     if (state.subjects.length >= LIMITS.subjects) {
       Alert.alert('Too many subjects', `You can have up to ${LIMITS.subjects} subjects.`);
       return;
     }
-    const sub = await addSubject(n);
+    const sub = await addSubject(n, f);
     onChange(sub.id);
     setName('');
+    setFaculty('');
     setAdding(false);
   }
 
@@ -48,7 +54,7 @@ export function SubjectPicker({ value, onChange }) {
               accessibilityState={{ checked: on }}
               style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? C.ink : C.paper, borderWidth: 1, borderColor: on ? C.ink : C.line }}
             >
-              <Text style={{ fontFamily: F.semibold, fontSize: 13, color: on ? C.paper : C.ink }}>{sub.name}</Text>
+              <Text style={{ fontFamily: F.semibold, fontSize: 13, color: on ? C.paper : C.ink }}>{subjectLabel(sub)}</Text>
             </Pressable>
           );
         })}
@@ -59,7 +65,7 @@ export function SubjectPicker({ value, onChange }) {
         ) : null}
       </View>
       {adding ? (
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <View style={{ gap: 8 }}>
           <TextInput
             value={name}
             onChangeText={setName}
@@ -67,11 +73,22 @@ export function SubjectPicker({ value, onChange }) {
             placeholderTextColor="#8C877D"
             maxLength={LIMITS.nameLength}
             autoFocus
-            onSubmitEditing={add}
             accessibilityLabel="New subject name"
             style={{ flex: 1, minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 16, color: C.ink, backgroundColor: C.card }}
           />
-          <Button title="Add" small onPress={add} />
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <TextInput
+              value={faculty}
+              onChangeText={setFaculty}
+              placeholder="Faculty (optional)"
+              placeholderTextColor="#8C877D"
+              maxLength={LIMITS.nameLength}
+              onSubmitEditing={add}
+              accessibilityLabel="Faculty name"
+              style={{ flex: 1, minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 16, color: C.ink, backgroundColor: C.card }}
+            />
+            <Button title="Add" small onPress={add} />
+          </View>
         </View>
       ) : null}
     </View>
