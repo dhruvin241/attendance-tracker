@@ -43,3 +43,14 @@ It takes about 10–15 minutes. When it finishes, the APK is on the
 
 For the next update, run it again with a higher version, like `1.0.1`. It
 installs over the old app and keeps everyone's attendance.
+
+## Before the key is set up: test builds
+
+If the three secrets aren't there yet, **Run workflow** still works. It makes
+`Attendance-1.0.0-test.apk`, signed with the standard React Native test key, as
+a "pre-release". It's fine for trying the app yourself.
+
+The catch: the real release (signed with your key) can't install over a test
+build. You'd have to uninstall the test app first, which deletes the attendance
+saved in it. So use test builds for testing, and make the key before you give
+the app to friends.
